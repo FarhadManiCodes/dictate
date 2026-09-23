@@ -8,11 +8,40 @@ There are two uses: speaking rough ideas and short replies to Claude Code and ot
 
 **Requirements:** imperfect is fine, but **the model must not hallucinate** (invent text that wasn't said). That rules out autoregressive and LLM-based recognizers (the Whisper family, Voxtral, Gemini, Omnilingual-LLM), which are the ones that make up sentences during silence or noise. Non-autoregressive models (transducer/TDT, CTC) output only tokens tied to audio frames and don't have that failure mode.
 
-**v1 model: NVIDIA Parakeet TDT 0.6B v2** (English, with punctuation and casing, fast on CPU, TDT decoder). Fine-tuning stays a later option. The history log quietly collects real data for it.
+**Model: chosen by benchmark on the user's voice (see Model selection). Parakeet TDT 0.6B v2 is the placeholder default** (English, with punctuation and casing, fast on CPU, TDT decoder). Fine-tuning stays a later option. The history log quietly collects real data for it.
 
 **Farsi (later, not v1).** English + Farsi does *not* cost the same as English only. No single hallucination-free model does both well: Parakeet v3/Canary support 25 European languages but not Farsi, and GigaAM Multilingual doesn't either (ru/en/kk/ky/uz). The best hallucination-free Farsi candidate is **Meta Omnilingual ASR CTC** (300M/1B, sherpa-onnx exports on Hugging Face, int8 available). It's CTC, so it doesn't hallucinate, but its output has no punctuation, its English is weaker than Parakeet's, and its Farsi quality is untested. So the plan is a **second model on a second hotkey**, not a replacement. Mixing languages mid-sentence stays out of scope. v1 keeps this cheap to add: engines come from named **profiles** in config, and `toggle` takes `--profile` (default `en`). Adding Farsi later means one new engine module (sherpa-onnx) plus one config block and one keybinding.
 
 Machine: Ryzen 7 PRO 7840U, 58 GB RAM, Arch + niri (Wayland). `wl-copy`, `pw-record`, `notify-send`, `uv` and Python 3.14 are available. `wtype` is not installed, which is fine: v1 only copies to the clipboard.
+
+## Model selection
+
+The model is on hold until it's benchmarked on the user's voice (decided 2026-09-23). Open ASR Leaderboard results (Sep 19, 2026 CSV), ranked by the average WER on the columns that match accented, spontaneous speech (AMI, Earnings22, Voice Arena Monsoon, Voxpopuli):
+
+| Model | Size | Decoder | AMI | E22 | Monsoon | Vox | Avg |
+|---|---|---|---|---|---|---|---|
+| Parakeet TDT 0.6B v3 | 0.6B | TDT | 9.4 | 5.8 | 4.1 | 3.2 | 5.65 |
+| Parakeet TDT 0.6B v2 | 0.6B | TDT | 9.1 | 6.8 | 3.9 | 3.8 | 5.88 |
+| Granite Speech 5.0 TurboCTC | 0.47B | CTC | 7.7 | 6.8 | 4.8 | 4.9 | 6.04 |
+| Nemotron streaming 0.6B | 0.6B | RNNT | 8.8 | 9.4 | 4.4 | 2.4 | 6.28 |
+| Qwen3-ASR 1.7B *(LLM decoder)* | 2B | AR | 8.3 | 5.8 | 3.5 | 2.9 | 5.12 |
+| Whisper large-v3-turbo *(AR)* | 0.8B | AR | 13.9 | 8.1 | 4.8 | 7.0 | 8.44 |
+
+Shortlist to benchmark: Parakeet v3, Parakeet v2, Granite TurboCTC, and Qwen3-ASR 0.6B (a control, to measure hallucination rather than assume it).
+
+Criteria, in priority order:
+1. **No hallucination** on silence, noise and pause clips (hard requirement).
+2. **WER on the user's own recordings.** The leaderboard only narrows the list.
+3. **Latency on this CPU**: under 3 s after stop for a 60 s clip.
+4. **Punctuation and casing quality**, which matters for thought notes.
+5. **Fine-tunability**:
+   - Parakeet: NeMo scripts or adapters, then ONNX export back into onnx-asr. Best path.
+   - Granite CTC: HF Trainer. Easiest to train, but needs a different runtime.
+   - Qwen3-ASR: LoRA, with a risk of more hallucination on small data.
+   - Nemotron: NeMo, under a restrictive license.
+6. **Runtime weight and license.**
+
+The history log (text + audio) doubles as the future fine-tuning dataset.
 
 ## Language: Python
 
@@ -67,13 +96,13 @@ quantization = "int8"
 ```
 pyproject.toml            # name "dictate", script dictate = "dictate.cli:main"; deps: onnx-asr[cpu,hub]
 src/dictate/
-  cli.py                  # argparse: toggle [--profile] | cancel | status | transcribe FILE [--profile] | _session (hidden)
+  cli.py                  # toggle | cancel | status | history [-n] | transcribe FILE | _session (hidden)
   session.py              # session lifecycle: pidfile, signals, orchestration
   recorder.py             # pw-record subprocess wrapper
   engines/__init__.py     # Engine protocol + registry/load()
   engines/onnx_asr.py     # Parakeet via onnx-asr (+ VAD)
-  notify.py               # notify-send wrapper (capture-ocr style)
-  history.py              # ~/.local/share/dictate/YYYY-MM-DD/<ts>.{wav,txt} + meta.jsonl
+  desktop.py              # notify-send (capture-ocr style) and wl-copy
+  history.py              # ~/.local/share/dictate/YYYY-MM-DD/{history.jsonl,<time>-recording-<pid>.wav}
   config.py               # tomllib; ~/.config/dictate/config.toml, all keys optional
 tests/                    # pytest with fake recorder/engine; no mic or model needed
 ```
