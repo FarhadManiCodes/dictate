@@ -21,7 +21,7 @@ Machine: Ryzen 7 PRO 7840U, 58 GB RAM, Arch + niri (Wayland). `wl-copy`, `pw-rec
 - It matches the dotfiles conventions: `capture-ocr` is Python, and CLIs install via `uv tool`.
 - Rust would be the choice later only if this became a distributable GUI app (the way Handy is). Nothing in v1 needs it.
 
-Checked: onnxruntime 1.30 ships cp314 wheels. onnx-asr 0.12.0 excludes some onnxruntime versions, and uv resolves that. Pin `requires-python = ">=3.12"`.
+Checked: onnxruntime 1.30 ships cp314 wheels. onnx-asr 0.12.0 excludes some onnxruntime versions, and uv resolves that. `requires-python = ">=3.12"`; `.python-version` pins 3.14, the only version tested.
 
 ## Architecture
 
@@ -40,7 +40,7 @@ cancel:  dictate cancel ──▶ SIGUSR2 → stop recording, discard, notify "C
 Key decisions:
 - **The model loads while you speak.** No RAM is held when idle, and the load latency is hidden behind talking time.
 - **Recording uses `pw-record`**: `--rate 16000 --channels 1 --format s16` to a WAV in `$XDG_RUNTIME_DIR/dictate/`. There's no Python audio dependency (no PortAudio), and it's the same PipeWire stack the machine already uses.
-- **VAD always on** (`onnx_asr.load_vad("silero")` + `.with_vad()`). Parakeet accepts at most about 20–30 s per clip, so VAD splits long rambles into segments. The results get joined with spaces. It also trims silence.
+- **VAD always on** (`onnx_asr.load_vad("silero")` + `.with_vad()`), splitting only at pauses of 1.5 s or more, with 60 s segments at most. Every segment gets its own casing and final period, so the library default (split at 100 ms) broke sentences apart. Parakeet handled 112 s in one call, but capping segments bounds memory for long rambles. VAD also trims silence.
 - **Concurrency**: `toggle` takes an `fcntl.flock` on `$XDG_RUNTIME_DIR/dictate/lock` so a double-tap can't start two sessions. A stale pidfile (the pid is dead or isn't `dictate`) gets cleaned up and treated as "no session".
 - **Safety**: `max_seconds` (default 600) auto-stops and transcribes. Every failure goes to `notify(..., urgency="critical")` because a keybinding has no terminal to show errors.
 - **Notifications** reuse the `capture-ocr` pattern (`~/dotfiles/bash/capture-ocr`, `notify()`): best-effort, never raises, `x-canonical-private-synchronous` hint so each state replaces the previous popup. Note: `mic-notify` will also show "Microphone active/released". Live with it for v1 and decide after real use.
