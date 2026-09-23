@@ -1,5 +1,7 @@
 import os
 import signal
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -14,11 +16,16 @@ class FakeRecorder:
     def __init__(self, path: Path, fail: bool = False):
         self.path = path
         self.fail = fail
+        self.recording = False
 
     def start(self) -> None:
-        pass
+        self.recording = True
+
+    def alive(self) -> bool:
+        return self.recording
 
     def stop(self) -> Path:
+        self.recording = False
         if self.fail:
             raise RecordingError("no mic")
         self.path.write_bytes(b"RIFF")
@@ -39,7 +46,7 @@ def paths(tmp_path) -> session.Paths:
     return session.Paths(tmp_path)
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def notes(monkeypatch) -> list[str]:
     seen: list[str] = []
     monkeypatch.setattr(session, "notify", lambda title, *a, **k: seen.append(title))
@@ -64,7 +71,8 @@ def send_when_recording(paths: session.Paths, sig: int) -> threading.Thread:
         deadline = time.monotonic() + 5
         while not paths.pidfile.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
-        signal.pthread_kill(main, sig)
+        if paths.pidfile.exists():
+            signal.pthread_kill(main, sig)
 
     thread = threading.Thread(target=run)
     thread.start()
@@ -132,11 +140,18 @@ def test_engine_load_failure_reports(paths, notes):
     assert result == "failed"
 
 
-@pytest.mark.parametrize("content", ["garbage", "999999999", "1"])
+@pytest.mark.parametrize("content", ["999999999", "1"])
 def test_stale_pidfile_is_removed(paths, content):
     paths.pidfile.write_text(content)
     assert session.live_pid(paths) is None
     assert not paths.pidfile.exists()
+
+
+@pytest.mark.parametrize("content", ["", "garbage"])
+def test_unreadable_pidfile_is_left_for_its_writer(paths, content):
+    paths.pidfile.write_text(content)
+    assert session.live_pid(paths) is None
+    assert paths.pidfile.exists()
 
 
 def test_orphan_recordings_are_removed(paths):
@@ -163,3 +178,111 @@ def test_preview_truncates():
 
 def test_pid_is_session_uses_cmdline(paths):
     assert not session._is_session(os.getpid())
+
+
+def test_save_failure_still_copies(paths):
+    def broken_save(text, wav):
+        raise OSError("disk full")
+
+    copied: list[str] = []
+    result = session.run_session(
+        paths,
+        lambda: FakeEngine("kept"),
+        0.1,
+        recorder_factory=FakeRecorder,
+        copy=copied.append,
+        save=broken_save,
+    )
+    assert result == "copied"
+    assert copied == ["kept"]
+
+
+def test_clipboard_failure_shows_text(paths, notes):
+    def broken_copy(text):
+        raise OSError("no display")
+
+    result = session.run_session(
+        paths, lambda: FakeEngine("kept"), 0.1, recorder_factory=FakeRecorder, copy=broken_copy
+    )
+    assert result == "failed"
+    assert notes[-1] == "Clipboard failed"
+
+
+def test_recorder_death_ends_session(paths, notes):
+    class DyingRecorder(FakeRecorder):
+        def alive(self) -> bool:
+            return False
+
+        def stop(self) -> Path:
+            raise RecordingError("pw-record exited early")
+
+    result = session.run_session(
+        paths, lambda: FakeEngine("x"), 5, recorder_factory=DyingRecorder, copy=lambda t: None
+    )
+    assert result == "failed"
+
+
+CHILD = """
+import sys, time
+from pathlib import Path
+from dictate import session
+
+class Recorder:
+    def __init__(self, path):
+        self.path, self.on = path, False
+    def start(self):
+        self.on = True
+    def alive(self):
+        return self.on
+    def stop(self):
+        self.on = False
+        self.path.write_bytes(b"x")
+        return self.path
+
+class Engine:
+    def transcribe(self, path):
+        return "spoken"
+
+def slow_engine():
+    time.sleep(0.3)
+    return Engine()
+
+session.notify = lambda *a, **k: None
+out = Path(sys.argv[1])
+print(session.run_session(
+    session.Paths(out.parent), slow_engine, 10,
+    recorder_factory=Recorder, copy=out.write_text,
+))
+"""
+
+
+def spawn_fake_session(paths: session.Paths) -> subprocess.Popen:
+    # "dictate" and "_session" in argv make it look like a real session to _is_session.
+    out = paths.root / "clipboard.txt"
+    proc = subprocess.Popen(
+        [sys.executable, "-c", CHILD, str(out), "dictate", "_session"],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    deadline = time.monotonic() + 5
+    while session.status(paths) != proc.pid:
+        assert time.monotonic() < deadline, "session never became ready"
+        time.sleep(0.02)
+    return proc
+
+
+def test_toggle_stops_session_in_other_process(paths):
+    proc = spawn_fake_session(paths)
+    assert session.toggle(paths, "en") == "stopping"
+    stdout, _ = proc.communicate(timeout=10)
+    assert stdout.strip() == "copied"
+    assert (paths.root / "clipboard.txt").read_text() == "spoken"
+    assert session.status(paths) is None
+
+
+def test_cancel_in_other_process(paths):
+    proc = spawn_fake_session(paths)
+    assert session.cancel(paths) is True
+    stdout, _ = proc.communicate(timeout=10)
+    assert stdout.strip() == "cancelled"
+    assert not (paths.root / "clipboard.txt").exists()

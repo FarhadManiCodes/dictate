@@ -24,6 +24,7 @@ STOP = signal.SIGUSR1
 CANCEL = signal.SIGUSR2
 SESSION_SIGNALS = {STOP, CANCEL, signal.SIGTERM, signal.SIGINT}
 STARTUP_TIMEOUT = 5.0
+POLL_SECONDS = 0.5
 
 
 def runtime_dir() -> Path:
@@ -45,12 +46,12 @@ class Paths:
     def lockfile(self) -> Path:
         return self.root / "lock"
 
-    def wav(self, pid: int) -> Path:
-        return self.root / f"recording-{pid}.wav"
-
     @property
     def log(self) -> Path:
         return self.root / "session.log"
+
+    def wav(self, pid: int) -> Path:
+        return self.root / f"recording-{pid}.wav"
 
 
 @contextmanager
@@ -69,11 +70,10 @@ def _is_session(pid: int) -> bool:
 
 
 def live_pid(paths: Paths) -> int | None:
-    """Return the running session's pid, removing a stale pidfile."""
+    """Return the running session's pid, removing the pidfile if its process is gone."""
     try:
         pid = int(paths.pidfile.read_text())
     except (OSError, ValueError):
-        paths.pidfile.unlink(missing_ok=True)
         return None
     if _is_session(pid):
         return pid
@@ -81,8 +81,22 @@ def live_pid(paths: Paths) -> int | None:
     return None
 
 
+def _write_pidfile(paths: Paths, pid: int) -> None:
+    tmp = paths.pidfile.with_suffix(".tmp")
+    tmp.write_text(str(pid))
+    os.replace(tmp, paths.pidfile)
+
+
+def _signal(pid: int, sig: int) -> bool:
+    try:
+        os.kill(pid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def spawn_session(paths: Paths, profile: str) -> subprocess.Popen:
-    with open(paths.log, "w") as log:
+    with open(paths.log, "a") as log:
         return subprocess.Popen(
             [sys.executable, "-m", "dictate", "_session", "--profile", profile],
             stdin=subprocess.DEVNULL,
@@ -108,23 +122,20 @@ def _wait_until_ready(paths: Paths, proc: subprocess.Popen) -> bool:
 def toggle(paths: Paths, profile: str) -> str:
     with locked(paths):
         pid = live_pid(paths)
-        if pid is not None:
-            os.kill(pid, STOP)
+        if pid is not None and _signal(pid, STOP):
             return "stopping"
         proc = spawn_session(paths, profile)
-        if not _wait_until_ready(paths, proc):
-            notify("Dictation failed", f"session did not start; see {paths.log}", "critical")
-            return "failed"
-        return "started"
+        if _wait_until_ready(paths, proc):
+            return "started"
+        proc.kill()
+        notify("Dictation failed", f"session did not start; see {paths.log}", "critical")
+        return "failed"
 
 
 def cancel(paths: Paths) -> bool:
     with locked(paths):
         pid = live_pid(paths)
-        if pid is None:
-            return False
-        os.kill(pid, CANCEL)
-        return True
+        return pid is not None and _signal(pid, CANCEL)
 
 
 def status(paths: Paths) -> int | None:
@@ -150,62 +161,108 @@ class _Loader(threading.Thread):
             self.error = exc
 
 
+def _wait_for_signal(recorder: Recorder, max_seconds: float) -> int | None:
+    """Return the signal that ended recording, or None on timeout or recorder death."""
+    deadline = time.monotonic() + max_seconds
+    while (remaining := deadline - time.monotonic()) > 0:
+        info = signal.sigtimedwait(SESSION_SIGNALS, min(POLL_SECONDS, remaining))
+        if info is not None:
+            return info.si_signo
+        if not recorder.alive():
+            return None
+    return None
+
+
+def _release(paths: Paths, pid: int) -> bool:
+    """Give up the pidfile and restore default signal handling.
+
+    Returns whether a cancel arrived while the pidfile was still published. Anyone who
+    signalled us did so under the lock, so after taking it the signal is already pending.
+    """
+    with locked(paths):
+        if live_pid(paths) == pid:
+            paths.pidfile.unlink()
+        pending = signal.sigpending()
+    for sig in (STOP, CANCEL):
+        signal.signal(sig, signal.SIG_IGN)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, SESSION_SIGNALS)
+    return bool(pending & {CANCEL, signal.SIGTERM, signal.SIGINT})
+
+
 def run_session(
     paths: Paths,
     engine_factory: Callable[[], engines.Engine],
     max_seconds: float,
     recorder_factory: Callable[[Path], Recorder] = Recorder,
     copy: Callable[[str], None] = copy_to_clipboard,
+    save: Callable[[str, Path], None] = lambda text, wav: None,
 ) -> str:
     """Run one recording session and return how it ended."""
     pid = os.getpid()
+    tag = f"dictate-{pid}"
+    wav = paths.wav(pid)
     _remove_orphan_recordings(paths)
     # Children inherit the signal mask, so pw-record must start before signals are blocked
     # (it stops on SIGINT). Nobody signals us until the pidfile exists.
-    recorder = recorder_factory(paths.wav(pid))
+    recorder = recorder_factory(wav)
     recorder.start()
-    signal.pthread_sigmask(signal.SIG_BLOCK, SESSION_SIGNALS)
-    paths.pidfile.write_text(str(pid))
+    released = False
     try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, SESSION_SIGNALS)
+        _write_pidfile(paths, pid)
         loader = _Loader(engine_factory)
         loader.start()
-        notify("Recording…", "Press again to stop", timeout_ms=0)
+        notify("Recording…", "Press again to stop", timeout_ms=0, tag=tag)
 
-        info = signal.sigtimedwait(SESSION_SIGNALS, max_seconds)
-        timed_out = info is None
-        cancelled = not timed_out and info.si_signo != STOP
-        _release(paths, pid)
+        signo = _wait_for_signal(recorder, max_seconds)
+        late_cancel = _release(paths, pid)
+        released = True
+        cancelled = signo not in (None, STOP) or late_cancel
 
         try:
-            wav = recorder.stop()
+            recorder.stop()
         except RecordingError as exc:
             if cancelled:
                 return "cancelled"
-            notify("Dictation failed", f"recording: {exc}", "critical")
+            notify("Dictation failed", f"recording: {exc}; see {paths.log}", "critical", tag=tag)
             return "failed"
 
         if cancelled:
-            notify("Dictation cancelled", timeout_ms=1500)
+            notify("Dictation cancelled", timeout_ms=1500, tag=tag)
             return "cancelled"
 
-        notify("Transcribing…", "Max length reached" if timed_out else "", timeout_ms=0)
+        detail = "Max length reached" if signo is None else ""
+        notify("Transcribing…", detail, timeout_ms=0, tag=tag)
         loader.join()
         if loader.engine is None:
-            notify("Dictation failed", f"model: {loader.error}", "critical")
+            notify("Dictation failed", f"model: {loader.error}", "critical", tag=tag)
             return "failed"
         text = loader.engine.transcribe(wav)
         if not text:
-            notify("No speech detected", timeout_ms=2000)
+            notify("No speech detected", timeout_ms=2000, tag=tag)
             return "empty"
-        copy(text)
-        notify("Copied", preview(text), timeout_ms=4000)
+        try:
+            save(text, wav)
+        except Exception as exc:
+            print(f"history: {exc}", file=sys.stderr)
+        try:
+            copy(text)
+        except Exception as exc:
+            notify("Clipboard failed", f"{exc}\n\n{text}", "critical", tag=tag)
+            return "failed"
+        notify("Copied", preview(text), timeout_ms=4000, tag=tag)
         return "copied"
     except Exception as exc:
-        notify("Dictation failed", str(exc), "critical")
+        notify("Dictation failed", str(exc), "critical", tag=tag)
         raise
     finally:
-        _release(paths, pid)
-        paths.wav(pid).unlink(missing_ok=True)
+        if recorder.alive():
+            recorder.stop()
+        if not released:
+            _release(paths, pid)
+        wav.unlink(missing_ok=True)
 
 
 def _remove_orphan_recordings(paths: Paths) -> None:
@@ -213,15 +270,3 @@ def _remove_orphan_recordings(paths: Paths) -> None:
         pid = wav.stem.removeprefix("recording-")
         if not (pid.isdigit() and _is_session(int(pid))):
             wav.unlink(missing_ok=True)
-
-
-def _release(paths: Paths, pid: int) -> None:
-    """Hand the hotkey to a new session while this one finishes transcribing."""
-    with locked(paths):
-        if live_pid(paths) == pid:
-            paths.pidfile.unlink()
-    for sig in (STOP, CANCEL):
-        signal.signal(sig, signal.SIG_IGN)
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(sig, signal.SIG_DFL)
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, SESSION_SIGNALS)
