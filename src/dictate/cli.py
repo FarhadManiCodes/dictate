@@ -124,7 +124,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     clips_id = bench.fingerprint(clips)
     try:
         previous = json.loads(out.read_text()) if out.exists() else None
-    except json.JSONDecodeError:
+    except ValueError:
         previous = {"unreadable": True}
     results, notes = bench.merge_saved(previous, clips_id, cfg.profiles)
     for note in notes:

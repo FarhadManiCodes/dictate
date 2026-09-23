@@ -19,6 +19,20 @@ APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
 # Dropped from both sides: whether a transcript keeps fillers is style, not accuracy.
 FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm", "hmm", "mm", "mhm"}
 RESULTS_VERSION = 2
+REQUIRED_KEYS = {
+    "profile",
+    "error",
+    "wer",
+    "inserted_words",
+    "insertion_rate",
+    "formatted_wer",
+    "hallucinations",
+    "silent_clips",
+    "failed_clips",
+    "load_s",
+    "rtfx",
+    "config",
+}
 
 
 @dataclass
@@ -29,7 +43,7 @@ class Clip:
 
     @property
     def silent(self) -> bool:
-        return self.reference is not None and not self.reference.strip()
+        return self.reference is not None and not normalize(self.reference)
 
 
 @dataclass
@@ -92,11 +106,15 @@ def normalize(text: str) -> str:
 
 
 def fingerprint(clips: list[Clip]) -> str:
-    """Identifies the clips and references, so results from different sets aren't mixed."""
+    """Identifies audio and references, so results from different sets aren't mixed."""
     import hashlib
 
-    parts = [f"{c.wav.name}\0{normalize(c.reference or '')}\0{c.reference is None}" for c in clips]
-    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+    digest = hashlib.sha256()
+    for c in clips:
+        ref = "\0none" if c.reference is None else " ".join(c.reference.split())
+        digest.update(f"{c.wav.name}\0{ref}\0".encode())
+        digest.update(hashlib.sha256(c.wav.read_bytes()).digest())
+    return digest.hexdigest()[:16]
 
 
 def _measures(refs: list[str], hyps: list[str]) -> dict | None:
@@ -183,8 +201,13 @@ def merge_saved(saved: object, clips_id: str, profiles: dict[str, dict]) -> tupl
         return {}, ["earlier results use an old format; starting fresh"] if saved else []
     if saved.get("clips") != clips_id:
         return {}, ["clips or references changed since the last run; starting fresh"]
+    if not isinstance(saved.get("profiles"), dict):
+        return {}, ["earlier results are unreadable; starting fresh"]
     kept = {}
-    for name, summary in saved.get("profiles", {}).items():
+    for name, summary in saved["profiles"].items():
+        if not isinstance(summary, dict) or not summary.keys() >= REQUIRED_KEYS:
+            notes.append(f"dropped {name}: unreadable entry")
+            continue
         if profiles.get(name) != summary.get("config"):
             notes.append(f"dropped {name}: its profile settings changed")
             continue

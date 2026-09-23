@@ -284,7 +284,7 @@ def _save(save, text: str, wav: Path, error: str | None, tag: str) -> bool:
 def _rescue(wav: Path, pid: int) -> str:
     """Move a recording that history could not take somewhere it survives a logout."""
     if not wav.exists():
-        return "Audio could not be kept."
+        return "Audio moved to history, but its entry was not written."
     name = f"failed-{time.strftime('%Y%m%d-%H%M%S')}-{pid}.wav"
     data = os.environ.get("XDG_DATA_HOME", "")
     base = Path(data) if data.startswith("/") else Path.home() / ".local/share"

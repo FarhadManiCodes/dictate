@@ -144,7 +144,10 @@ def test_merge_keeps_only_matching_results(clips):
     saved = {
         "version": bench.RESULTS_VERSION,
         "clips": clips_id,
-        "profiles": {"a": {"config": {"engine": "x"}}, "b": {"config": {"engine": "old"}}},
+        "profiles": {
+            "a": dict.fromkeys(bench.REQUIRED_KEYS) | {"config": {"engine": "x"}},
+            "b": dict.fromkeys(bench.REQUIRED_KEYS) | {"config": {"engine": "old"}},
+        },
     }
     kept, notes = bench.merge_saved(saved, clips_id, cfg)
     assert list(kept) == ["a"]
@@ -158,3 +161,37 @@ def test_fingerprint_changes_with_references(clips):
     before = bench.fingerprint(clips)
     clips[0].reference = "something else"
     assert bench.fingerprint(clips) != before
+
+
+def test_filler_only_reference_counts_as_silent(tmp_path):
+    write_wav(tmp_path / "n.wav", 1)
+    (tmp_path / "n.txt").write_text("Mm.\n")
+    clips = bench.load_clips(tmp_path)
+    assert clips[0].silent
+    summary = bench.summarize(
+        bench.run("x", lambda: ScriptedEngine({"n.wav": "Thanks for watching."}), clips), clips
+    )
+    assert summary["hallucinations"] == {"n.wav": "Thanks for watching."}
+
+
+def test_fingerprint_changes_with_audio_and_formatting(tmp_path):
+    write_wav(tmp_path / "a.wav", 1)
+    (tmp_path / "a.txt").write_text("hello world")
+    before = bench.fingerprint(bench.load_clips(tmp_path))
+    (tmp_path / "a.txt").write_text("Hello, world.")
+    after_punct = bench.fingerprint(bench.load_clips(tmp_path))
+    write_wav(tmp_path / "a.wav", 2)
+    after_audio = bench.fingerprint(bench.load_clips(tmp_path))
+    assert len({before, after_punct, after_audio}) == 3
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        {"version": bench.RESULTS_VERSION, "clips": "c", "profiles": []},
+        {"version": bench.RESULTS_VERSION, "clips": "c", "profiles": {"a": "x"}},
+        {"version": bench.RESULTS_VERSION, "clips": "c", "profiles": {"a": {"config": {}}}},
+    ],
+)
+def test_merge_survives_hand_edited_results(saved):
+    assert bench.merge_saved(saved, "c", {"a": {}})[0] == {}
