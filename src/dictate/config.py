@@ -82,7 +82,11 @@ def _parse(data: dict) -> Config:
     for name, profile in profiles.items():
         if not isinstance(profile, dict):
             raise ConfigError(f"profile {name!r} must be a table")
-        merged = {**cfg.profiles.get(name, {}), **profile}
+        base = cfg.profiles.get(name, {})
+        # Switching engine starts from scratch: the old engine's options wouldn't apply.
+        if "engine" in profile and profile["engine"] != base.get("engine"):
+            base = {}
+        merged = {**base, **profile}
         _check_profile(name, merged)
         cfg.profiles[name] = merged
     return cfg

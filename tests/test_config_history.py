@@ -115,3 +115,30 @@ def test_recent_skips_corrupt_lines_and_recovers_torn_write(tmp_path):
 def test_history_records_errors(tmp_path):
     entry = history.save(tmp_path, "", None, "en", error="boom")
     assert entry["error"] == "boom"
+
+
+def test_switching_engine_drops_old_options(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[profiles.en]\nengine = "hf-ctc"\nmodel = "m"\n')
+    assert config.load(path).profiles["en"] == {"engine": "hf-ctc", "model": "m"}
+
+
+def test_recent_survives_torn_multibyte_write(tmp_path):
+    when = datetime(2026, 9, 23, 10, 0).astimezone()
+    history.save(tmp_path, "café", None, "en", when)
+    with open(tmp_path / "2026-09-23" / "history.jsonl", "ab") as fh:
+        fh.write('{"time": "x", "text": "né'.encode()[:-1])
+    history.save(tmp_path, "après", None, "en", when)
+    assert [e["text"] for e in history.recent(tmp_path, 10)] == ["café", "après"]
+
+
+def test_save_tightens_existing_permissions(tmp_path):
+    day = tmp_path / "h" / "2026-09-23"
+    day.mkdir(parents=True, mode=0o755)
+    (tmp_path / "h").chmod(0o755)
+    (day / "history.jsonl").write_text("")
+    (day / "history.jsonl").chmod(0o644)
+    history.save(tmp_path / "h", "x", None, "en", datetime(2026, 9, 23, 10, 0).astimezone())
+    assert (tmp_path / "h").stat().st_mode & 0o777 == 0o700
+    assert day.stat().st_mode & 0o777 == 0o700
+    assert (day / "history.jsonl").stat().st_mode & 0o777 == 0o600

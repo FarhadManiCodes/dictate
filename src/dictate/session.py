@@ -242,8 +242,13 @@ def run_session(
             text = loader.engine.transcribe(wav)
         except Exception as exc:
             # Keep the audio so the dictation can be re-transcribed later.
-            _save(save, "", wav, str(exc), tag)
-            notify("Dictation failed", f"{exc}\nAudio kept in history.", "critical", tag=tag)
+            error = str(exc) or type(exc).__name__
+            if _save(save, "", wav, error, tag):
+                kept = "Audio kept in history."
+            else:
+                # Not named recording-*.wav, so orphan cleanup leaves it alone.
+                kept = f"Audio kept at {wav.rename(paths.root / f'failed-{pid}.wav')}"
+            notify("Dictation failed", f"{error}\n{kept}", "critical", tag=tag)
             return "failed"
         if not text:
             notify("No speech detected", timeout_ms=2000, tag=tag)
@@ -267,12 +272,14 @@ def run_session(
         wav.unlink(missing_ok=True)
 
 
-def _save(save, text: str, wav: Path, error: str | None, tag: str) -> None:
+def _save(save, text: str, wav: Path, error: str | None, tag: str) -> bool:
     try:
         save(text, wav, error)
     except Exception as exc:
         print(f"history: {exc}", file=sys.stderr)
         notify("History not saved", str(exc), tag=f"{tag}-history")
+        return False
+    return True
 
 
 def _remove_orphan_recordings(paths: Paths) -> None:

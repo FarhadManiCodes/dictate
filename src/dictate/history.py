@@ -18,11 +18,13 @@ def save(
     Everything is private to the user: these are voice recordings.
     """
     when = when or datetime.now().astimezone()
-    history_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     day = history_dir / when.strftime("%Y-%m-%d")
-    day.mkdir(mode=0o700, exist_ok=True)
+    day.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Also tightens anything created before permissions were enforced.
+    history_dir.chmod(0o700)
+    day.chmod(0o700)
     entry = {"time": when.isoformat(timespec="seconds"), "profile": profile, "text": text}
-    if error:
+    if error is not None:
         entry["error"] = error
     if wav is not None:
         audio = day / f"{when.strftime('%H%M%S')}-{wav.stem}.wav"
@@ -36,6 +38,7 @@ def save(
 def _append_line(path: Path, line: str) -> None:
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
     try:
+        os.fchmod(fd, 0o600)
         # Start on a fresh line if a previous write was torn.
         size = os.fstat(fd).st_size
         if size and os.pread(fd, 1, size - 1) != b"\n":
@@ -60,7 +63,8 @@ def recent(history_dir: Path, count: int) -> list[dict]:
         return []
     entries: list[dict] = []
     for log in sorted(history_dir.glob("*/history.jsonl"), reverse=True):
-        parsed = (_parse(line) for line in log.read_text().splitlines())
+        # A write torn mid-character must not make the whole log unreadable.
+        parsed = (_parse(line) for line in log.read_text(errors="replace").splitlines())
         entries[:0] = [entry for entry in parsed if entry]
         if len(entries) >= count:
             break

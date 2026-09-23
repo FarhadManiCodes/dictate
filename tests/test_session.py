@@ -304,3 +304,27 @@ def test_transcription_failure_keeps_audio(paths, notes):
     )
     assert result == "failed"
     assert saved == [("", True, "decoder crashed")]
+
+
+def test_failed_save_after_failed_transcription_rescues_audio(paths, notes):
+    class BrokenEngine:
+        def transcribe(self, wav_path: Path) -> str:
+            raise RuntimeError()
+
+    def broken_save(text, wav, error):
+        assert error == "RuntimeError"
+        raise OSError("disk full")
+
+    result = session.run_session(
+        paths,
+        BrokenEngine,
+        0.1,
+        recorder_factory=FakeRecorder,
+        copy=lambda t: None,
+        save=broken_save,
+    )
+    assert result == "failed"
+    rescued = list(paths.root.glob("failed-*.wav"))
+    assert len(rescued) == 1 and rescued[0].read_bytes() == b"RIFF"
+    session._remove_orphan_recordings(paths)
+    assert rescued[0].exists()

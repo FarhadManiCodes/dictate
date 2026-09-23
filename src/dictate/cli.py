@@ -3,6 +3,7 @@ import json
 import sys
 import time
 import wave
+from importlib.util import find_spec
 from pathlib import Path
 
 from dictate import config, engines, history, session
@@ -11,8 +12,12 @@ from dictate.desktop import notify
 
 def load_config(profile: str | None = None) -> config.Config:
     cfg = config.load()
-    if profile is not None and profile not in cfg.profiles:
+    if profile is None:
+        return cfg
+    if profile not in cfg.profiles:
         raise config.ConfigError(f"unknown profile {profile!r}; choose from {sorted(cfg.profiles)}")
+    if cfg.profiles[profile]["engine"].startswith("hf-") and not find_spec("transformers"):
+        raise config.ConfigError(f"profile {profile!r} needs `uv sync --group bench`")
     return cfg
 
 
@@ -69,7 +74,8 @@ def cmd_history(args: argparse.Namespace) -> int:
     cfg = load_config()
     for entry in history.recent(cfg.history_dir, args.count):
         if "error" in entry:
-            print(f"[{entry['time']}] (failed: {entry['error']}; audio {entry.get('audio')})")
+            audio = f"; audio {entry['audio']}" if "audio" in entry else ""
+            print(f"[{entry['time']}] (failed: {entry['error']}{audio})")
         else:
             print(f"[{entry['time']}] {entry['text']}")
     return 0
