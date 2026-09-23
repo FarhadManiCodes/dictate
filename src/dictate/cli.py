@@ -1,4 +1,5 @@
 import argparse
+import json
 import sys
 import time
 import wave
@@ -89,6 +90,47 @@ def cmd_session(args: argparse.Namespace) -> int:
     return 1 if result == "failed" else 0
 
 
+SHORTLIST = ["parakeet-v2", "parakeet-v3", "granite-ctc", "qwen3-asr"]
+
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    from dictate import bench
+
+    profiles = args.profile or SHORTLIST
+    cfg = load_config()
+    for name in [*profiles, *([args.draft_refs] if args.draft_refs else [])]:
+        load_config(name)
+    clips = bench.load_clips(args.folder)
+    if not clips:
+        print(f"dictate: no .wav files in {args.folder}", file=sys.stderr)
+        return 1
+
+    if args.draft_refs:
+        missing = [c for c in clips if c.reference is None]
+        engine = load_engine(cfg, args.draft_refs)
+        for clip in missing:
+            clip.wav.with_suffix(".txt").write_text(engine.transcribe(clip.wav) + "\n")
+            print(f"drafted {clip.wav.with_suffix('.txt').name}")
+        print(f"{len(missing)} drafts written; correct them, then run bench without --draft-refs")
+        return 0
+
+    summaries = []
+    details = {}
+    for name in profiles:
+        print(f"running {name}…", file=sys.stderr, flush=True)
+        result = bench.run(name, lambda name=name: load_engine(cfg, name), clips)
+        summaries.append(bench.summarize(result, clips))
+        details[name] = result.outputs
+    print(bench.table(summaries))
+    for s in summaries:
+        for clip, text in s["hallucinations"].items():
+            print(f"hallucination: {s['profile']} on {clip}: {text!r}")
+    out = args.folder / "bench-results.json"
+    out.write_text(json.dumps({"summary": summaries, "outputs": details}, indent=2) + "\n")
+    print(f"per-clip outputs: {out}", file=sys.stderr)
+    return 0
+
+
 def non_negative(value: str) -> int:
     number = int(value)
     if number < 0:
@@ -99,7 +141,7 @@ def non_negative(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dictate")
     sub = parser.add_subparsers(
-        dest="command", required=True, metavar="{transcribe,toggle,cancel,status,history}"
+        dest="command", required=True, metavar="{toggle,cancel,status,history,transcribe,bench}"
     )
 
     def add(name: str, func, help: str | None = None, profile: bool = False):
@@ -117,6 +159,10 @@ def build_parser() -> argparse.ArgumentParser:
     add("status", cmd_status, "show whether a recording is in progress")
     p = add("history", cmd_history, "print recent transcripts")
     p.add_argument("-n", "--count", type=non_negative, default=5)
+    p = add("bench", cmd_bench, "compare profiles on a folder of WAV + TXT reference files")
+    p.add_argument("folder", type=Path)
+    p.add_argument("--profile", action="append", help=f"repeatable; default {SHORTLIST}")
+    p.add_argument("--draft-refs", metavar="PROFILE", help="write missing .txt drafts and exit")
     add("_session", cmd_session, profile=True)
 
     return parser
