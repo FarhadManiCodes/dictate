@@ -16,6 +16,9 @@ from dictate.engines import Engine
 
 SAMPLE_FORMAT = (16000, 1, 2)
 APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
+# Dropped from both sides: whether a transcript keeps fillers is style, not accuracy.
+FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm", "hmm", "mm", "mhm"}
+RESULTS_VERSION = 2
 
 
 @dataclass
@@ -85,7 +88,15 @@ def normalize(text: str) -> str:
     text = text.translate(APOSTROPHES).lower()
     text = re.sub(r"[^\w']+|_", " ", text)
     text = re.sub(r"(?<!\w)'|'(?!\w)", " ", text)
-    return " ".join(text.split())
+    return " ".join(w for w in text.split() if w not in FILLERS)
+
+
+def fingerprint(clips: list[Clip]) -> str:
+    """Identifies the clips and references, so results from different sets aren't mixed."""
+    import hashlib
+
+    parts = [f"{c.wav.name}\0{normalize(c.reference or '')}\0{c.reference is None}" for c in clips]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
 def _measures(refs: list[str], hyps: list[str]) -> dict | None:
@@ -94,14 +105,20 @@ def _measures(refs: list[str], hyps: list[str]) -> dict | None:
     if not refs:
         return None
     out = jiwer.process_words(refs, hyps)
-    return {"wer": out.wer, "insertions": out.insertions}
+    ref_words = out.hits + out.substitutions + out.deletions
+    return {
+        "wer": out.wer,
+        "insertions": out.insertions,
+        "insertion_rate": out.insertions / ref_words if ref_words else 0.0,
+    }
 
 
 def summarize(result: Result, clips: list[Clip]) -> dict:
     done = [c for c in clips if result.outputs.get(c.wav.name) is not None]
-    scored = [c for c in done if c.reference and normalize(c.reference)]
+    # Failed clips score as empty output, so crashing on hard clips can't flatter WER.
+    scored = [c for c in clips if c.reference and normalize(c.reference)]
     refs = [c.reference for c in scored]
-    hyps = [result.outputs[c.wav.name] for c in scored]
+    hyps = [result.outputs.get(c.wav.name) or "" for c in scored]
     words = _measures([normalize(r) for r in refs], [normalize(h) for h in hyps])
     formatted = _measures([" ".join(r.split()) for r in refs], [" ".join(h.split()) for h in hyps])
     audio = sum(c.seconds for c in done)
@@ -111,6 +128,7 @@ def summarize(result: Result, clips: list[Clip]) -> dict:
         "error": result.error,
         "wer": words and words["wer"],
         "inserted_words": words and words["insertions"],
+        "insertion_rate": words and words["insertion_rate"],
         "formatted_wer": formatted and formatted["wer"],
         "hallucinations": {
             c.wav.name: result.outputs[c.wav.name]
@@ -141,13 +159,34 @@ def table(summaries: list[dict]) -> str:
     ]
     for s in summaries:
         if s["error"]:
-            lines.append(f"| {s['profile']} | {s['error']} |||||||")
+            error = s["error"].splitlines()[0].replace("|", "/")
+            lines.append(f"| {s['profile']} | {error} |||||||")
             continue
         per_minute = "–" if not s["rtfx"] else f"{60 / s['rtfx']:.1f}s"
-        inserted = "–" if s["inserted_words"] is None else str(s["inserted_words"])
+        inserted = (
+            "–"
+            if s["inserted_words"] is None
+            else f"{s['inserted_words']} ({_pct(s['insertion_rate'])})"
+        )
         lines.append(
             f"| {s['profile']} | {_pct(s['wer'])} | {inserted} "
             f"| {len(s['hallucinations'])}/{s['silent_clips']} | {_pct(s['formatted_wer'])} "
             f"| {s['load_s']:.1f}s | {per_minute} | {len(s['failed_clips'])} |"
         )
     return "\n".join(lines)
+
+
+def merge_saved(saved: object, clips_id: str, profiles: dict[str, dict]) -> tuple[dict, list[str]]:
+    """Keep earlier results only if they used these clips and the same profile settings."""
+    notes = []
+    if not (isinstance(saved, dict) and saved.get("version") == RESULTS_VERSION):
+        return {}, ["earlier results use an old format; starting fresh"] if saved else []
+    if saved.get("clips") != clips_id:
+        return {}, ["clips or references changed since the last run; starting fresh"]
+    kept = {}
+    for name, summary in saved.get("profiles", {}).items():
+        if profiles.get(name) != summary.get("config"):
+            notes.append(f"dropped {name}: its profile settings changed")
+            continue
+        kept[name] = summary
+    return kept, notes

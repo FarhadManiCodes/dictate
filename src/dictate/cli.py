@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sys
 import time
 import wave
@@ -105,8 +106,9 @@ def cmd_bench(args: argparse.Namespace) -> int:
     if not find_spec("jiwer"):
         raise config.ConfigError("bench needs `uv sync --group bench`")
     profiles = [args.draft_refs] if args.draft_refs else args.profile or SHORTLIST
+    cfg = load_config()
     for name in profiles:
-        cfg = load_config(name)
+        load_config(name)
     try:
         clips = bench.load_clips(args.folder)
     except ValueError as exc:
@@ -119,15 +121,25 @@ def cmd_bench(args: argparse.Namespace) -> int:
         return draft_refs(cfg, args.draft_refs, clips)
 
     out = args.folder / "bench-results.json"
-    saved = json.loads(out.read_text()) if out.exists() else {}
+    clips_id = bench.fingerprint(clips)
+    try:
+        previous = json.loads(out.read_text()) if out.exists() else None
+    except json.JSONDecodeError:
+        previous = {"unreadable": True}
+    results, notes = bench.merge_saved(previous, clips_id, cfg.profiles)
+    for note in notes:
+        print(note, file=sys.stderr)
     for name in profiles:
         print(f"running {name}…", file=sys.stderr, flush=True)
         result = bench.run(name, lambda name=name: load_engine(cfg, name), clips)
-        saved[name] = bench.summarize(result, clips)
+        results[name] = {**bench.summarize(result, clips), "config": cfg.profiles[name]}
         # Saved per profile, so a crash or Ctrl+C keeps what already finished.
-        out.write_text(json.dumps(saved, indent=2, ensure_ascii=False) + "\n")
+        data = {"version": bench.RESULTS_VERSION, "clips": clips_id, "profiles": results}
+        tmp = out.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        os.replace(tmp, out)
 
-    summaries = [saved[name] for name in saved]
+    summaries = list(results.values())
     print(bench.table(summaries))
     for s in summaries:
         for clip, text in s["hallucinations"].items():
@@ -151,7 +163,8 @@ def draft_refs(cfg: config.Config, profile: str, clips: list) -> int:
         print(f"drafted {clip.wav.with_suffix('.txt').name}")
     print(
         f"Drafts come from {profile}, which biases WER toward it until they're corrected. "
-        "Fix every draft to match what was actually said, then run bench without --draft-refs."
+        "Fix every draft to match what was actually said (fillers like um/uh are ignored "
+        "either way), then run bench without --draft-refs."
     )
     return 0
 

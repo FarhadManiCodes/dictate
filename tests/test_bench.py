@@ -125,4 +125,36 @@ def test_insertions_count_invented_words(clips):
         {"a.wav": "hello world um so how are you", "quiet.wav": "", "unlabelled.wav": ""}
     )
     summary = bench.summarize(bench.run("fake", lambda: engine, clips), clips)
-    assert summary["inserted_words"] == 2
+    assert summary["inserted_words"] == 1, "'um' is a filler; only 'so' is invented"
+    assert summary["insertion_rate"] == 0.2
+
+
+def test_failed_clip_counts_as_empty_output(clips):
+    class Crashy(ScriptedEngine):
+        def transcribe(self, wav_path: Path) -> str:
+            raise RuntimeError("oom")
+
+    summary = bench.summarize(bench.run("crashy", lambda: Crashy({}), clips), clips)
+    assert summary["wer"] == 1.0
+
+
+def test_merge_keeps_only_matching_results(clips):
+    clips_id = bench.fingerprint(clips)
+    cfg = {"a": {"engine": "x"}, "b": {"engine": "y"}}
+    saved = {
+        "version": bench.RESULTS_VERSION,
+        "clips": clips_id,
+        "profiles": {"a": {"config": {"engine": "x"}}, "b": {"config": {"engine": "old"}}},
+    }
+    kept, notes = bench.merge_saved(saved, clips_id, cfg)
+    assert list(kept) == ["a"]
+    assert notes == ["dropped b: its profile settings changed"]
+    assert bench.merge_saved(saved, "other", cfg)[0] == {}
+    assert bench.merge_saved({"summary": [], "outputs": {}}, clips_id, cfg)[0] == {}
+    assert bench.merge_saved(None, clips_id, cfg) == ({}, [])
+
+
+def test_fingerprint_changes_with_references(clips):
+    before = bench.fingerprint(clips)
+    clips[0].reference = "something else"
+    assert bench.fingerprint(clips) != before

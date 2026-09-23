@@ -284,16 +284,19 @@ def _save(save, text: str, wav: Path, error: str | None, tag: str) -> bool:
 def _rescue(wav: Path, pid: int) -> str:
     """Move a recording that history could not take somewhere it survives a logout."""
     if not wav.exists():
-        return "Audio moved to history, but its entry was not written."
-    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
-    rescue_dir = Path(data) / "dictate" / "failed"
-    try:
-        rescue_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Not named recording-*.wav, so orphan cleanup leaves it alone either way.
-        target = shutil.move(wav, rescue_dir / f"failed-{pid}.wav")
-    except OSError:
-        target = wav.rename(wav.with_name(f"failed-{pid}.wav"))
-    return f"Audio kept at {target}"
+        return "Audio could not be kept."
+    name = f"failed-{time.strftime('%Y%m%d-%H%M%S')}-{pid}.wav"
+    data = os.environ.get("XDG_DATA_HOME", "")
+    base = Path(data) if data.startswith("/") else Path.home() / ".local/share"
+    rescue_dir = base / "dictate" / "failed"
+    # Not named recording-*.wav, so orphan cleanup leaves it alone either way.
+    for target in (rescue_dir / name, wav.with_name(name)):
+        try:
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return f"Audio kept at {shutil.move(wav, target)}"
+        except OSError:
+            continue
+    return "Audio could not be kept."
 
 
 def _remove_orphan_recordings(paths: Paths) -> None:
