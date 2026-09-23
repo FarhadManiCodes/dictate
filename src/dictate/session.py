@@ -197,7 +197,7 @@ def run_session(
     max_seconds: float,
     recorder_factory: Callable[[Path], Recorder] = Recorder,
     copy: Callable[[str], None] = copy_to_clipboard,
-    save: Callable[[str, Path], None] = lambda text, wav: None,
+    save: Callable[[str, Path, str | None], None] = lambda text, wav, error: None,
 ) -> str:
     """Run one recording session and return how it ended."""
     pid = os.getpid()
@@ -236,17 +236,19 @@ def run_session(
         detail = "Max length reached" if signo is None else ""
         notify("Transcribing…", detail, timeout_ms=0, tag=tag)
         loader.join()
-        if loader.engine is None:
-            notify("Dictation failed", f"model: {loader.error}", "critical", tag=tag)
+        try:
+            if loader.engine is None:
+                raise RuntimeError(f"model: {loader.error}")
+            text = loader.engine.transcribe(wav)
+        except Exception as exc:
+            # Keep the audio so the dictation can be re-transcribed later.
+            _save(save, "", wav, str(exc), tag)
+            notify("Dictation failed", f"{exc}\nAudio kept in history.", "critical", tag=tag)
             return "failed"
-        text = loader.engine.transcribe(wav)
         if not text:
             notify("No speech detected", timeout_ms=2000, tag=tag)
             return "empty"
-        try:
-            save(text, wav)
-        except Exception as exc:
-            print(f"history: {exc}", file=sys.stderr)
+        _save(save, text, wav, None, tag)
         try:
             copy(text)
         except Exception as exc:
@@ -263,6 +265,14 @@ def run_session(
         if not released:
             _release(paths, pid)
         wav.unlink(missing_ok=True)
+
+
+def _save(save, text: str, wav: Path, error: str | None, tag: str) -> None:
+    try:
+        save(text, wav, error)
+    except Exception as exc:
+        print(f"history: {exc}", file=sys.stderr)
+        notify("History not saved", str(exc), tag=f"{tag}-history")
 
 
 def _remove_orphan_recordings(paths: Paths) -> None:

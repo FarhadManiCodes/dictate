@@ -8,6 +8,13 @@ from dictate import config, engines, history, session
 from dictate.desktop import notify
 
 
+def load_config(profile: str | None = None) -> config.Config:
+    cfg = config.load()
+    if profile is not None and profile not in cfg.profiles:
+        raise config.ConfigError(f"unknown profile {profile!r}; choose from {sorted(cfg.profiles)}")
+    return cfg
+
+
 def load_engine(cfg: config.Config, profile: str) -> engines.Engine:
     options = dict(cfg.profiles[profile])
     return engines.load(options.pop("engine"), **options)
@@ -17,7 +24,8 @@ def paths() -> session.Paths:
     return session.Paths(session.runtime_dir())
 
 
-def cmd_transcribe(args: argparse.Namespace, cfg: config.Config) -> int:
+def cmd_transcribe(args: argparse.Namespace) -> int:
+    cfg = load_config(args.profile)
     t0 = time.perf_counter()
     engine = load_engine(cfg, args.profile)
     t1 = time.perf_counter()
@@ -33,13 +41,16 @@ def cmd_transcribe(args: argparse.Namespace, cfg: config.Config) -> int:
     return 0
 
 
-def cmd_toggle(args: argparse.Namespace, cfg: config.Config) -> int:
+def cmd_toggle(args: argparse.Namespace) -> int:
+    # Stopping a running session must never depend on the config being valid.
+    if session.status(paths()) is None:
+        load_config(args.profile)
     result = session.toggle(paths(), args.profile)
     print(result)
     return 1 if result == "failed" else 0
 
 
-def cmd_cancel(args: argparse.Namespace, cfg: config.Config) -> int:
+def cmd_cancel(args: argparse.Namespace) -> int:
     if session.cancel(paths()):
         print("cancelled")
         return 0
@@ -47,21 +58,29 @@ def cmd_cancel(args: argparse.Namespace, cfg: config.Config) -> int:
     return 1
 
 
-def cmd_status(args: argparse.Namespace, cfg: config.Config) -> int:
+def cmd_status(args: argparse.Namespace) -> int:
     pid = session.status(paths())
     print(f"recording (pid {pid})" if pid else "idle")
     return 0
 
 
-def cmd_history(args: argparse.Namespace, cfg: config.Config) -> int:
+def cmd_history(args: argparse.Namespace) -> int:
+    cfg = load_config()
     for entry in history.recent(cfg.history_dir, args.count):
-        print(f"[{entry['time']}] {entry['text']}")
+        if "error" in entry:
+            print(f"[{entry['time']}] (failed: {entry['error']}; audio {entry.get('audio')})")
+        else:
+            print(f"[{entry['time']}] {entry['text']}")
     return 0
 
 
-def cmd_session(args: argparse.Namespace, cfg: config.Config) -> int:
-    def save(text: str, wav: Path) -> None:
-        history.save(cfg.history_dir, text, wav if cfg.keep_audio else None, args.profile)
+def cmd_session(args: argparse.Namespace) -> int:
+    cfg = load_config(args.profile)
+
+    def save(text: str, wav: Path, error: str | None) -> None:
+        # A failed transcription keeps its audio even with keep_audio off.
+        keep = cfg.keep_audio or error is not None
+        history.save(cfg.history_dir, text, wav if keep else None, args.profile, error=error)
 
     result = session.run_session(
         paths(), lambda: load_engine(cfg, args.profile), cfg.max_seconds, save=save
@@ -70,7 +89,14 @@ def cmd_session(args: argparse.Namespace, cfg: config.Config) -> int:
     return 1 if result == "failed" else 0
 
 
-def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
+def non_negative(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return number
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dictate")
     sub = parser.add_subparsers(
         dest="command", required=True, metavar="{transcribe,toggle,cancel,status,history}"
@@ -79,7 +105,7 @@ def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
     def add(name: str, func, help: str | None = None, profile: bool = False):
         p = sub.add_parser(name, help=help) if help else sub.add_parser(name)
         if profile:
-            p.add_argument("--profile", default="en", choices=sorted(cfg.profiles))
+            p.add_argument("--profile", default="en")
         p.set_defaults(func=func)
         return p
 
@@ -90,18 +116,17 @@ def build_parser(cfg: config.Config) -> argparse.ArgumentParser:
     add("cancel", cmd_cancel, "discard the current recording")
     add("status", cmd_status, "show whether a recording is in progress")
     p = add("history", cmd_history, "print recent transcripts")
-    p.add_argument("-n", "--count", type=int, default=5)
+    p.add_argument("-n", "--count", type=non_negative, default=5)
     add("_session", cmd_session, profile=True)
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     try:
-        cfg = config.load()
+        return args.func(args)
     except config.ConfigError as exc:
         notify("Dictation config error", str(exc), "critical")
         print(f"dictate: {exc}", file=sys.stderr)
         return 2
-    args = build_parser(cfg).parse_args(argv)
-    return args.func(args, cfg)

@@ -1,31 +1,67 @@
 import json
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
 
 
 def save(
-    history_dir: Path, text: str, wav: Path | None, profile: str, when: datetime | None = None
+    history_dir: Path,
+    text: str,
+    wav: Path | None,
+    profile: str,
+    when: datetime | None = None,
+    error: str | None = None,
 ) -> dict:
-    """Append a transcript to history, moving the recording alongside it when given."""
+    """Append a transcript to history, moving the recording alongside it when given.
+
+    Everything is private to the user: these are voice recordings.
+    """
     when = when or datetime.now().astimezone()
+    history_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     day = history_dir / when.strftime("%Y-%m-%d")
-    day.mkdir(parents=True, exist_ok=True)
+    day.mkdir(mode=0o700, exist_ok=True)
     entry = {"time": when.isoformat(timespec="seconds"), "profile": profile, "text": text}
+    if error:
+        entry["error"] = error
     if wav is not None:
         audio = day / f"{when.strftime('%H%M%S')}-{wav.stem}.wav"
         shutil.move(wav, audio)
+        audio.chmod(0o600)
         entry["audio"] = audio.name
-    with open(day / "history.jsonl", "a") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    _append_line(day / "history.jsonl", json.dumps(entry, ensure_ascii=False))
     return entry
 
 
+def _append_line(path: Path, line: str) -> None:
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        # Start on a fresh line if a previous write was torn.
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            line = "\n" + line
+        os.write(fd, (line + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def _parse(line: str) -> dict | None:
+    try:
+        entry = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(entry, dict) and isinstance(entry.get("time"), str) and "text" in entry:
+        return entry
+    return None
+
+
 def recent(history_dir: Path, count: int) -> list[dict]:
+    if count <= 0:
+        return []
     entries: list[dict] = []
     for log in sorted(history_dir.glob("*/history.jsonl"), reverse=True):
-        lines = log.read_text().splitlines()
-        entries[:0] = [json.loads(line) for line in lines if line.strip()]
+        parsed = (_parse(line) for line in log.read_text().splitlines())
+        entries[:0] = [entry for entry in parsed if entry]
         if len(entries) >= count:
             break
-    return entries[-count:] if count else []
+    return entries[-count:]

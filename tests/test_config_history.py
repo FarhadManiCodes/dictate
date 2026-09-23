@@ -17,7 +17,7 @@ def test_config_overrides_and_merges_profiles(tmp_path):
     path.write_text(
         'max_seconds = 30\nkeep_audio = false\nhistory_dir = "~/h"\n'
         '[profiles.en]\nquantization = "none"\n'
-        '[profiles.fa]\nengine = "sherpa-onnx"\nmodel = "omni"\n'
+        '[profiles.fa]\nengine = "hf-ctc"\nmodel = "omni"\n'
     )
     cfg = config.load(path)
     assert cfg.max_seconds == 30
@@ -28,7 +28,7 @@ def test_config_overrides_and_merges_profiles(tmp_path):
         "model": "nemo-parakeet-tdt-0.6b-v2",
         "quantization": "none",
     }
-    assert cfg.profiles["fa"] == {"engine": "sherpa-onnx", "model": "omni"}
+    assert cfg.profiles["fa"] == {"engine": "hf-ctc", "model": "omni"}
 
 
 @pytest.mark.parametrize("body", ["max_secs = 3", "[profiles.fa]\nmodel = 'x'", "not toml ["])
@@ -61,3 +61,57 @@ def test_recent_spans_days_in_order(tmp_path):
         history.save(tmp_path, f"t{i}", None, "en", start + timedelta(days=i // 2, minutes=i))
     assert [e["text"] for e in history.recent(tmp_path, 3)] == ["t1", "t2", "t3"]
     assert history.recent(tmp_path, 0) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'max_seconds = "abc"',
+        "max_seconds = true",
+        "max_seconds = 0",
+        'keep_audio = "false"',
+        "history_dir = 5",
+        'history_dir = "relative/dir"',
+        'profiles = "x"',
+        'profiles = { en = "x" }',
+        '[profiles.en]\nquantisation = "none"',
+        '[profiles.x]\nengine = "nope"\nmodel = "m"',
+        "[profiles.en]\nmodel = 3",
+    ],
+)
+def test_config_values_are_validated(tmp_path, body):
+    path = tmp_path / "config.toml"
+    path.write_text(body)
+    with pytest.raises(config.ConfigError):
+        config.load(path)
+
+
+def test_default_profiles_are_not_shared(tmp_path):
+    config.load(tmp_path / "none.toml").profiles["en"]["model"] = "changed"
+    assert config.load(tmp_path / "none.toml").profiles["en"]["model"] != "changed"
+
+
+def test_history_is_private(tmp_path):
+    wav = tmp_path / "recording-1.wav"
+    wav.write_bytes(b"RIFF")
+    entry = history.save(tmp_path / "h", "secret", wav, "en")
+    day = next((tmp_path / "h").iterdir())
+    assert (tmp_path / "h").stat().st_mode & 0o777 == 0o700
+    assert day.stat().st_mode & 0o777 == 0o700
+    assert (day / entry["audio"]).stat().st_mode & 0o777 == 0o600
+    assert (day / "history.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_recent_skips_corrupt_lines_and_recovers_torn_write(tmp_path):
+    when = datetime(2026, 9, 23, 10, 0).astimezone()
+    history.save(tmp_path, "first", None, "en", when)
+    log = tmp_path / "2026-09-23" / "history.jsonl"
+    with open(log, "a") as fh:
+        fh.write('[1, 2]\n{"torn": ')
+    history.save(tmp_path, "second", None, "en", when)
+    assert [e["text"] for e in history.recent(tmp_path, 10)] == ["first", "second"]
+
+
+def test_history_records_errors(tmp_path):
+    entry = history.save(tmp_path, "", None, "en", error="boom")
+    assert entry["error"] == "boom"

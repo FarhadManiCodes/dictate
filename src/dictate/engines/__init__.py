@@ -13,8 +13,31 @@ def _onnx_asr(**options) -> Engine:
     return OnnxAsrEngine(**options)
 
 
-# Factories import lazily so the CLI starts without loading onnxruntime.
-ENGINES: dict[str, Callable[..., Engine]] = {"onnx-asr": _onnx_asr}
+def _hf_ctc(**options) -> Engine:
+    from dictate.engines.hf import CtcEngine
+
+    return CtcEngine(**options)
+
+
+def _hf_qwen3(**options) -> Engine:
+    from dictate.engines.hf import Qwen3AsrEngine
+
+    return Qwen3AsrEngine(**options)
+
+
+# Factories import lazily so the CLI starts without loading onnxruntime or torch.
+ENGINES: dict[str, Callable[..., Engine]] = {
+    "onnx-asr": _onnx_asr,
+    "hf-ctc": _hf_ctc,
+    "hf-qwen3": _hf_qwen3,
+}
+
+# Profile keys each engine accepts, so config typos fail at load rather than mid-dictation.
+ENGINE_OPTIONS: dict[str, set[str]] = {
+    "onnx-asr": {"model", "quantization"},
+    "hf-ctc": {"model"},
+    "hf-qwen3": {"model", "language"},
+}
 
 
 def load(engine: str, **options) -> Engine:

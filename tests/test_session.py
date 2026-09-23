@@ -181,7 +181,7 @@ def test_pid_is_session_uses_cmdline(paths):
 
 
 def test_save_failure_still_copies(paths):
-    def broken_save(text, wav):
+    def broken_save(text, wav, error):
         raise OSError("disk full")
 
     copied: list[str] = []
@@ -286,3 +286,21 @@ def test_cancel_in_other_process(paths):
     stdout, _ = proc.communicate(timeout=10)
     assert stdout.strip() == "cancelled"
     assert not (paths.root / "clipboard.txt").exists()
+
+
+def test_transcription_failure_keeps_audio(paths, notes):
+    class BrokenEngine:
+        def transcribe(self, wav_path: Path) -> str:
+            raise RuntimeError("decoder crashed")
+
+    saved = []
+    result = session.run_session(
+        paths,
+        BrokenEngine,
+        0.1,
+        recorder_factory=FakeRecorder,
+        copy=lambda t: None,
+        save=lambda text, wav, error: saved.append((text, wav.exists(), error)),
+    )
+    assert result == "failed"
+    assert saved == [("", True, "decoder crashed")]

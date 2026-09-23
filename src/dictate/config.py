@@ -1,10 +1,20 @@
+import copy
 import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dictate.engines import ENGINE_OPTIONS
+
+PARAKEET_V2 = {"engine": "onnx-asr", "model": "nemo-parakeet-tdt-0.6b-v2", "quantization": "int8"}
+
+# "en" is the default; the rest are the benchmark shortlist (hf-* need the bench group).
 DEFAULT_PROFILES = {
-    "en": {"engine": "onnx-asr", "model": "nemo-parakeet-tdt-0.6b-v2", "quantization": "int8"}
+    "en": PARAKEET_V2,
+    "parakeet-v2": PARAKEET_V2,
+    "parakeet-v3": {**PARAKEET_V2, "model": "nemo-parakeet-tdt-0.6b-v3"},
+    "granite-ctc": {"engine": "hf-ctc", "model": "ibm-granite/granite-speech-5.0-470m-turboctc"},
+    "qwen3-asr": {"engine": "hf-qwen3", "model": "Qwen/Qwen3-ASR-0.6B-hf"},
 }
 
 
@@ -23,7 +33,7 @@ class Config:
     history_dir: Path = field(
         default_factory=lambda: _xdg("XDG_DATA_HOME", ".local/share") / "dictate"
     )
-    profiles: dict[str, dict] = field(default_factory=lambda: dict(DEFAULT_PROFILES))
+    profiles: dict[str, dict] = field(default_factory=lambda: copy.deepcopy(DEFAULT_PROFILES))
 
 
 class ConfigError(ValueError):
@@ -38,19 +48,52 @@ def load(path: Path | None = None) -> Config:
         return Config()
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: {exc}") from None
+    try:
+        return _parse(data)
+    except ConfigError as exc:
+        raise ConfigError(f"{path}: {exc}") from None
 
+
+def _parse(data: dict) -> Config:
     cfg = Config()
     unknown = set(data) - {"max_seconds", "keep_audio", "history_dir", "profiles"}
     if unknown:
-        raise ConfigError(f"{path}: unknown keys {sorted(unknown)}")
+        raise ConfigError(f"unknown keys {sorted(unknown)}")
+
     if "max_seconds" in data:
-        cfg.max_seconds = float(data["max_seconds"])
+        value = data["max_seconds"]
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            raise ConfigError("max_seconds must be a positive number")
+        cfg.max_seconds = float(value)
     if "keep_audio" in data:
-        cfg.keep_audio = bool(data["keep_audio"])
+        if not isinstance(data["keep_audio"], bool):
+            raise ConfigError("keep_audio must be true or false")
+        cfg.keep_audio = data["keep_audio"]
     if "history_dir" in data:
+        if not isinstance(data["history_dir"], str):
+            raise ConfigError("history_dir must be a string")
         cfg.history_dir = Path(data["history_dir"]).expanduser()
-    for name, profile in data.get("profiles", {}).items():
-        if "engine" not in profile and name not in cfg.profiles:
-            raise ConfigError(f"{path}: profile {name!r} needs an engine")
-        cfg.profiles[name] = {**cfg.profiles.get(name, {}), **profile}
+        if not cfg.history_dir.is_absolute():
+            raise ConfigError("history_dir must be an absolute path")
+
+    profiles = data.get("profiles", {})
+    if not isinstance(profiles, dict):
+        raise ConfigError("profiles must be a table")
+    for name, profile in profiles.items():
+        if not isinstance(profile, dict):
+            raise ConfigError(f"profile {name!r} must be a table")
+        merged = {**cfg.profiles.get(name, {}), **profile}
+        _check_profile(name, merged)
+        cfg.profiles[name] = merged
     return cfg
+
+
+def _check_profile(name: str, profile: dict) -> None:
+    engine = profile.get("engine")
+    if engine not in ENGINE_OPTIONS:
+        raise ConfigError(f"profile {name!r}: engine must be one of {sorted(ENGINE_OPTIONS)}")
+    unknown = set(profile) - {"engine"} - ENGINE_OPTIONS[engine]
+    if unknown:
+        raise ConfigError(f"profile {name!r}: unknown keys {sorted(unknown)} for {engine}")
+    if not all(isinstance(v, str) for v in profile.values()):
+        raise ConfigError(f"profile {name!r}: values must be strings")
