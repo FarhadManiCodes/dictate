@@ -18,10 +18,13 @@ def save(
     Everything is private to the user: these are voice recordings.
     """
     when = when or datetime.now().astimezone()
+    if not history_dir.exists():
+        history_dir.mkdir(mode=0o700, parents=True)
+        history_dir.chmod(0o700)
     day = history_dir / when.strftime("%Y-%m-%d")
-    day.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Also tightens anything created before permissions were enforced.
-    history_dir.chmod(0o700)
+    day.mkdir(mode=0o700, exist_ok=True)
+    # Tightens day dirs created before permissions were enforced; history_dir itself may
+    # be a user-chosen existing directory, so only one we created is changed.
     day.chmod(0o700)
     entry = {"time": when.isoformat(timespec="seconds"), "profile": profile, "text": text}
     if error is not None:

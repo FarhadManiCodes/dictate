@@ -139,6 +139,6 @@ def test_save_tightens_existing_permissions(tmp_path):
     (day / "history.jsonl").write_text("")
     (day / "history.jsonl").chmod(0o644)
     history.save(tmp_path / "h", "x", None, "en", datetime(2026, 9, 23, 10, 0).astimezone())
-    assert (tmp_path / "h").stat().st_mode & 0o777 == 0o700
+    assert (tmp_path / "h").stat().st_mode & 0o777 == 0o755, "user-chosen dir left alone"
     assert day.stat().st_mode & 0o777 == 0o700
     assert (day / "history.jsonl").stat().st_mode & 0o777 == 0o600

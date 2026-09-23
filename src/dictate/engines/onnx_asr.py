@@ -3,9 +3,7 @@ from pathlib import Path
 
 import onnx_asr
 
-# Each VAD segment is transcribed separately and gets its own casing and final period, so
-# only split at long pauses. Segments are capped so memory stays bounded for long rambles.
-VAD_OPTIONS = {"max_speech_duration_s": 60, "min_silence_duration_ms": 1500}
+from dictate.engines.vad import VAD_OPTIONS
 
 
 class OnnxAsrEngine:

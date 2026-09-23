@@ -102,38 +102,57 @@ SHORTLIST = ["parakeet-v2", "parakeet-v3", "granite-ctc", "qwen3-asr"]
 def cmd_bench(args: argparse.Namespace) -> int:
     from dictate import bench
 
-    profiles = args.profile or SHORTLIST
-    cfg = load_config()
-    for name in [*profiles, *([args.draft_refs] if args.draft_refs else [])]:
-        load_config(name)
-    clips = bench.load_clips(args.folder)
+    if not find_spec("jiwer"):
+        raise config.ConfigError("bench needs `uv sync --group bench`")
+    profiles = [args.draft_refs] if args.draft_refs else args.profile or SHORTLIST
+    for name in profiles:
+        cfg = load_config(name)
+    try:
+        clips = bench.load_clips(args.folder)
+    except ValueError as exc:
+        print(f"dictate: {exc}", file=sys.stderr)
+        return 1
     if not clips:
         print(f"dictate: no .wav files in {args.folder}", file=sys.stderr)
         return 1
-
     if args.draft_refs:
-        missing = [c for c in clips if c.reference is None]
-        engine = load_engine(cfg, args.draft_refs)
-        for clip in missing:
-            clip.wav.with_suffix(".txt").write_text(engine.transcribe(clip.wav) + "\n")
-            print(f"drafted {clip.wav.with_suffix('.txt').name}")
-        print(f"{len(missing)} drafts written; correct them, then run bench without --draft-refs")
-        return 0
+        return draft_refs(cfg, args.draft_refs, clips)
 
-    summaries = []
-    details = {}
+    out = args.folder / "bench-results.json"
+    saved = json.loads(out.read_text()) if out.exists() else {}
     for name in profiles:
         print(f"running {name}…", file=sys.stderr, flush=True)
         result = bench.run(name, lambda name=name: load_engine(cfg, name), clips)
-        summaries.append(bench.summarize(result, clips))
-        details[name] = result.outputs
+        saved[name] = bench.summarize(result, clips)
+        # Saved per profile, so a crash or Ctrl+C keeps what already finished.
+        out.write_text(json.dumps(saved, indent=2, ensure_ascii=False) + "\n")
+
+    summaries = [saved[name] for name in saved]
     print(bench.table(summaries))
     for s in summaries:
         for clip, text in s["hallucinations"].items():
             print(f"hallucination: {s['profile']} on {clip}: {text!r}")
-    out = args.folder / "bench-results.json"
-    out.write_text(json.dumps({"summary": summaries, "outputs": details}, indent=2) + "\n")
-    print(f"per-clip outputs: {out}", file=sys.stderr)
+        for clip, error in s["failed_clips"].items():
+            print(f"failed: {s['profile']} on {clip}: {error.splitlines()[-1]}")
+    print(f"results, including earlier runs and per-clip text: {out}", file=sys.stderr)
+    return 0
+
+
+def draft_refs(cfg: config.Config, profile: str, clips: list) -> int:
+    missing = [c for c in clips if c.reference is None]
+    engine = load_engine(cfg, profile)
+    for clip in missing:
+        text = engine.transcribe(clip.wav)
+        if not text:
+            # An empty .txt means "no speech", so never write one on the model's word.
+            print(f"EMPTY draft for {clip.wav.name}: if it has no speech, create an empty .txt")
+            continue
+        clip.wav.with_suffix(".txt").write_text(text + "\n")
+        print(f"drafted {clip.wav.with_suffix('.txt').name}")
+    print(
+        f"Drafts come from {profile}, which biases WER toward it until they're corrected. "
+        "Fix every draft to match what was actually said, then run bench without --draft-refs."
+    )
     return 0
 
 
@@ -179,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except config.ConfigError as exc:
-        notify("Dictation config error", str(exc), "critical")
+        if args.command in ("toggle", "_session"):
+            notify("Dictation config error", str(exc), "critical")
         print(f"dictate: {exc}", file=sys.stderr)
         return 2

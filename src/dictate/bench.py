@@ -6,12 +6,16 @@ speech, where any output counts as a hallucination.
 
 import re
 import time
+import traceback
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from dictate.engines import Engine
+
+SAMPLE_FORMAT = (16000, 1, 2)
+APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
 
 
 @dataclass
@@ -28,67 +32,100 @@ class Clip:
 @dataclass
 class Result:
     profile: str
-    load_seconds: float
-    outputs: dict[str, str] = field(default_factory=dict)
+    load_seconds: float = 0.0
+    error: str | None = None
+    outputs: dict[str, str | None] = field(default_factory=dict)
     seconds: dict[str, float] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)
 
 
 def load_clips(folder: Path) -> list[Clip]:
-    clips = []
-    for wav in sorted(folder.glob("*.wav")):
-        ref = wav.with_suffix(".txt")
-        with wave.open(str(wav)) as w:
-            seconds = w.getnframes() / w.getframerate()
-        clips.append(Clip(wav, ref.read_text() if ref.exists() else None, seconds))
+    """Read every clip up front, so a bad file fails before any model loads."""
+    clips, bad = [], []
+    for path in sorted(folder.glob("*.wav")):
+        try:
+            with wave.open(str(path)) as w:
+                fmt = (w.getframerate(), w.getnchannels(), w.getsampwidth())
+                seconds = w.getnframes() / w.getframerate()
+        except (wave.Error, EOFError) as exc:
+            bad.append(f"{path.name}: {exc}")
+            continue
+        if fmt != SAMPLE_FORMAT:
+            bad.append(f"{path.name}: {fmt[0]} Hz, {fmt[1]} ch, {fmt[2] * 8}-bit")
+            continue
+        ref = path.with_suffix(".txt")
+        text = ref.read_text(encoding="utf-8-sig") if ref.exists() else None
+        clips.append(Clip(path, text, seconds))
+    if bad:
+        raise ValueError("need 16 kHz mono 16-bit WAVs:\n  " + "\n  ".join(bad))
     return clips
 
 
 def run(profile: str, factory: Callable[[], Engine], clips: list[Clip]) -> Result:
+    result = Result(profile)
     t0 = time.perf_counter()
-    engine = factory()
-    result = Result(profile, time.perf_counter() - t0)
+    try:
+        engine = factory()
+    except Exception as exc:
+        result.error = f"load: {exc}"
+        return result
+    result.load_seconds = time.perf_counter() - t0
     for clip in clips:
         t0 = time.perf_counter()
-        result.outputs[clip.wav.name] = engine.transcribe(clip.wav)
+        try:
+            result.outputs[clip.wav.name] = engine.transcribe(clip.wav)
+        except Exception:
+            result.outputs[clip.wav.name] = None
+            result.errors[clip.wav.name] = traceback.format_exc(limit=1).strip()
         result.seconds[clip.wav.name] = time.perf_counter() - t0
     return result
 
 
 def normalize(text: str) -> str:
-    return " ".join(re.sub(r"[^\w']+", " ", text.lower()).split())
+    text = text.translate(APOSTROPHES).lower()
+    text = re.sub(r"[^\w']+|_", " ", text)
+    text = re.sub(r"(?<!\w)'|'(?!\w)", " ", text)
+    return " ".join(text.split())
 
 
-def wer(references: list[str], hypotheses: list[str]) -> float | None:
+def _measures(refs: list[str], hyps: list[str]) -> dict | None:
     import jiwer
 
-    pairs = [(r, h) for r, h in zip(references, hypotheses, strict=True) if r.strip()]
-    if not pairs:
+    if not refs:
         return None
-    refs, hyps = zip(*pairs, strict=True)
-    return jiwer.wer(list(refs), list(hyps))
+    out = jiwer.process_words(refs, hyps)
+    return {"wer": out.wer, "insertions": out.insertions}
 
 
 def summarize(result: Result, clips: list[Clip]) -> dict:
-    scored = [c for c in clips if c.reference and c.reference.strip()]
+    done = [c for c in clips if result.outputs.get(c.wav.name) is not None]
+    scored = [c for c in done if c.reference and normalize(c.reference)]
     refs = [c.reference for c in scored]
     hyps = [result.outputs[c.wav.name] for c in scored]
-    words = wer([normalize(r) for r in refs], [normalize(h) for h in hyps])
-    formatted = wer([" ".join(r.split()) for r in refs], [" ".join(h.split()) for h in hyps])
-    audio = sum(c.seconds for c in clips)
-    compute = sum(result.seconds.values())
+    words = _measures([normalize(r) for r in refs], [normalize(h) for h in hyps])
+    formatted = _measures([" ".join(r.split()) for r in refs], [" ".join(h.split()) for h in hyps])
+    audio = sum(c.seconds for c in done)
+    compute = sum(result.seconds[c.wav.name] for c in done)
     return {
         "profile": result.profile,
-        "wer": words,
-        "formatted_wer": formatted,
+        "error": result.error,
+        "wer": words and words["wer"],
+        "inserted_words": words and words["insertions"],
+        "formatted_wer": formatted and formatted["wer"],
         "hallucinations": {
             c.wav.name: result.outputs[c.wav.name]
-            for c in clips
+            for c in done
             if c.silent and result.outputs[c.wav.name].strip()
         },
-        "silent_clips": sum(c.silent for c in clips),
+        "silent_clips": sum(c.silent for c in done),
+        "failed_clips": result.errors,
         "load_s": result.load_seconds,
         "rtfx": audio / compute if compute else None,
-        "slowest_s": max(result.seconds.values(), default=0.0),
+        "per_clip": {
+            c.wav.name: {"seconds": result.seconds[c.wav.name], "text": result.outputs[c.wav.name]}
+            for c in clips
+            if c.wav.name in result.seconds
+        },
     }
 
 
@@ -98,14 +135,19 @@ def _pct(value: float | None) -> str:
 
 def table(summaries: list[dict]) -> str:
     lines = [
-        "| Profile | WER | WER incl. case/punct | Hallucinated | Load | RTFx | Slowest clip |",
-        "|---|---|---|---|---|---|---|",
+        "| Profile | WER | Inserted words | Hallucinated on no-speech | WER incl. case/punct "
+        "| Load | Time per 60 s | Failed clips |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for s in summaries:
-        rtfx = "–" if s["rtfx"] is None else f"{s['rtfx']:.1f}×"
+        if s["error"]:
+            lines.append(f"| {s['profile']} | {s['error']} |||||||")
+            continue
+        per_minute = "–" if not s["rtfx"] else f"{60 / s['rtfx']:.1f}s"
+        inserted = "–" if s["inserted_words"] is None else str(s["inserted_words"])
         lines.append(
-            f"| {s['profile']} | {_pct(s['wer'])} | {_pct(s['formatted_wer'])} "
-            f"| {len(s['hallucinations'])}/{s['silent_clips']} | {s['load_s']:.1f}s "
-            f"| {rtfx} | {s['slowest_s']:.1f}s |"
+            f"| {s['profile']} | {_pct(s['wer'])} | {inserted} "
+            f"| {len(s['hallucinations'])}/{s['silent_clips']} | {_pct(s['formatted_wer'])} "
+            f"| {s['load_s']:.1f}s | {per_minute} | {len(s['failed_clips'])} |"
         )
     return "\n".join(lines)

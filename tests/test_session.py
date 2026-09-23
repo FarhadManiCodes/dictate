@@ -306,7 +306,9 @@ def test_transcription_failure_keeps_audio(paths, notes):
     assert saved == [("", True, "decoder crashed")]
 
 
-def test_failed_save_after_failed_transcription_rescues_audio(paths, notes):
+def test_failed_save_after_failed_transcription_rescues_audio(paths, notes, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
     class BrokenEngine:
         def transcribe(self, wav_path: Path) -> str:
             raise RuntimeError()
@@ -324,7 +326,6 @@ def test_failed_save_after_failed_transcription_rescues_audio(paths, notes):
         save=broken_save,
     )
     assert result == "failed"
-    rescued = list(paths.root.glob("failed-*.wav"))
+    rescued = list((tmp_path / "data" / "dictate" / "failed").glob("failed-*.wav"))
     assert len(rescued) == 1 and rescued[0].read_bytes() == b"RIFF"
-    session._remove_orphan_recordings(paths)
-    assert rescued[0].exists()
+    assert not list(paths.root.glob("recording-*.wav"))

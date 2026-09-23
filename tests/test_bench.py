@@ -65,3 +65,64 @@ def test_summary_without_references(tmp_path):
     )
     assert summary["wer"] is None
     assert "| – |" in bench.table([summary])
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Don’t stop", "don't stop"),
+        ("She said 'hello'.", "she said hello"),
+        ("snake_case e-mail", "snake case e mail"),
+    ],
+)
+def test_normalize_edge_cases(text, expected):
+    assert bench.normalize(text) == expected
+
+
+def test_bad_wavs_fail_before_any_model_runs(tmp_path):
+    write_wav(tmp_path / "ok.wav", 1)
+    with wave.open(str(tmp_path / "stereo.wav"), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(b"\0" * 400)
+    (tmp_path / "junk.wav").write_bytes(b"not a wav")
+    with pytest.raises(ValueError, match="junk.wav.*\n.*stereo.wav"):
+        bench.load_clips(tmp_path)
+
+
+def test_bom_only_reference_is_silent(tmp_path):
+    write_wav(tmp_path / "q.wav", 1)
+    (tmp_path / "q.txt").write_bytes("﻿\n".encode())
+    assert bench.load_clips(tmp_path)[0].silent
+
+
+def test_failing_clip_does_not_lose_the_run(clips):
+    class Flaky(ScriptedEngine):
+        def transcribe(self, wav_path: Path) -> str:
+            if wav_path.name == "quiet.wav":
+                raise ValueError("boom")
+            return super().transcribe(wav_path)
+
+    engine = Flaky({"a.wav": "hello world how are you", "unlabelled.wav": ""})
+    summary = bench.summarize(bench.run("flaky", lambda: engine, clips), clips)
+    assert summary["wer"] == 0
+    assert list(summary["failed_clips"]) == ["quiet.wav"]
+    assert summary["silent_clips"] == 0
+
+
+def test_load_failure_is_reported(clips):
+    def broken():
+        raise RuntimeError("no torch")
+
+    summary = bench.summarize(bench.run("broken", broken, clips), clips)
+    assert summary["error"] == "load: no torch"
+    assert "load: no torch" in bench.table([summary])
+
+
+def test_insertions_count_invented_words(clips):
+    engine = ScriptedEngine(
+        {"a.wav": "hello world um so how are you", "quiet.wav": "", "unlabelled.wav": ""}
+    )
+    summary = bench.summarize(bench.run("fake", lambda: engine, clips), clips)
+    assert summary["inserted_words"] == 2

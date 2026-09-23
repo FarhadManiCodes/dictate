@@ -35,9 +35,10 @@ ENGINES: dict[str, Callable[..., Engine]] = {
 # Profile keys each engine accepts, so config typos fail at load rather than mid-dictation.
 ENGINE_OPTIONS: dict[str, set[str]] = {
     "onnx-asr": {"model", "quantization"},
-    "hf-ctc": {"model"},
-    "hf-qwen3": {"model", "language"},
+    "hf-ctc": {"model", "vad"},
+    "hf-qwen3": {"model", "language", "vad"},
 }
+REQUIRED_OPTIONS: dict[str, set[str]] = {"hf-ctc": {"model"}, "hf-qwen3": {"model"}}
 
 
 def load(engine: str, **options) -> Engine:

@@ -6,6 +6,7 @@ records while the engine loads in a thread, then transcribes on stop and copies 
 
 import fcntl
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -243,11 +244,9 @@ def run_session(
         except Exception as exc:
             # Keep the audio so the dictation can be re-transcribed later.
             error = str(exc) or type(exc).__name__
-            if _save(save, "", wav, error, tag):
-                kept = "Audio kept in history."
-            else:
-                # Not named recording-*.wav, so orphan cleanup leaves it alone.
-                kept = f"Audio kept at {wav.rename(paths.root / f'failed-{pid}.wav')}"
+            kept = "Audio kept in history."
+            if not _save(save, "", wav, error, tag):
+                kept = _rescue(wav, pid)
             notify("Dictation failed", f"{error}\n{kept}", "critical", tag=tag)
             return "failed"
         if not text:
@@ -280,6 +279,21 @@ def _save(save, text: str, wav: Path, error: str | None, tag: str) -> bool:
         notify("History not saved", str(exc), tag=f"{tag}-history")
         return False
     return True
+
+
+def _rescue(wav: Path, pid: int) -> str:
+    """Move a recording that history could not take somewhere it survives a logout."""
+    if not wav.exists():
+        return "Audio moved to history, but its entry was not written."
+    data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
+    rescue_dir = Path(data) / "dictate" / "failed"
+    try:
+        rescue_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Not named recording-*.wav, so orphan cleanup leaves it alone either way.
+        target = shutil.move(wav, rescue_dir / f"failed-{pid}.wav")
+    except OSError:
+        target = wav.rename(wav.with_name(f"failed-{pid}.wav"))
+    return f"Audio kept at {target}"
 
 
 def _remove_orphan_recordings(paths: Paths) -> None:

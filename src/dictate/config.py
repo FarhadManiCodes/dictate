@@ -4,7 +4,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dictate.engines import ENGINE_OPTIONS
+from dictate.engines import ENGINE_OPTIONS, REQUIRED_OPTIONS
 
 PARAKEET_V2 = {"engine": "onnx-asr", "model": "nemo-parakeet-tdt-0.6b-v2", "quantization": "int8"}
 
@@ -99,5 +99,8 @@ def _check_profile(name: str, profile: dict) -> None:
     unknown = set(profile) - {"engine"} - ENGINE_OPTIONS[engine]
     if unknown:
         raise ConfigError(f"profile {name!r}: unknown keys {sorted(unknown)} for {engine}")
+    missing = REQUIRED_OPTIONS.get(engine, set()) - set(profile)
+    if missing:
+        raise ConfigError(f"profile {name!r}: {engine} needs {sorted(missing)}")
     if not all(isinstance(v, str) for v in profile.values()):
         raise ConfigError(f"profile {name!r}: values must be strings")
