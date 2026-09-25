@@ -104,6 +104,26 @@ Sources: [Vocabulary](https://tryvoiceink.com/docs/vocabulary),
 [Word Replacements](https://tryvoiceink.com/docs/word-replacements),
 [JSON import/export (PR #937)](https://github.com/Beingpax/VoiceInk/pull/937).
 
+## Qwen3-ASR on her Mac (16 GB RAM)
+
+16 GB fits Qwen3-ASR 0.6B easily and 1.7B too (the best open model on the leaderboard).
+**VoiceInk has no Qwen3.** What worked for the user is Qwen3 *with hotwords*, so the question
+is whether her vocabulary reaches Qwen3 as context. Checked in each project's source
+(2026-09-25):
+
+| App | Qwen3 locally | Vocabulary reaches Qwen3? | Maturity |
+|---|---|---|---|
+| [TypeWhisper](https://github.com/TypeWhisper/typewhisper-mac) (GPL) | Yes, via MLX; 0.6B in 4/5/6/8-bit | Not from its Dictionary: its tests assert dictionary terms are unsupported for Qwen3. The plugin can pass a prompt as context, so another route may exist; **test by hand** | Polished and very active (~1.8k stars, daily releases); push-to-talk/toggle, history, corrections |
+| [Qwen Dictation](https://github.com/jhoshim89/qwen-dictation) (MIT) | Yes, 1.7B by default | **Yes**: registered words go to Qwen as recognition context (`~/.qwen-dictation/vocabulary.json`, one term per entry) | "Developer MVP": terminal install, no signed app, one release (v0.1.0); set it up for her |
+| `dictate` ported to macOS | Yes (llama.cpp on Metal), hotwords proven | Yes | You maintain it (see "Do it yourself instead") |
+
+Suggested order:
+1. Try TypeWhisper and check whether a prompt or context setting carries her terms to Qwen3.
+2. If not, install Qwen Dictation for her and convert `voiceink/philosophy-political-theory.json`
+   to its one-term-per-entry list.
+3. Compare on her voice: Qwen3 with vocabulary vs Parakeet in VoiceInk. `dictate bench` on the
+   Linux laptop can run Qwen3 with her terms as hotwords on her recordings.
+
 ## Do it yourself instead (porting `dictate`)
 
 Most of it carries over: the engines, VAD, history, config, replacements and bench. llama.cpp
