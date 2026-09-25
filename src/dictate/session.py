@@ -297,6 +297,7 @@ def _rescue(wav: Path, pid: int) -> str:
     name = f"failed-{time.strftime('%Y%m%d-%H%M%S')}-{pid}.wav"
     data = os.environ.get("XDG_DATA_HOME", "")
     base = Path(data) if data.startswith("/") else Path.home() / ".local/share"
+    (base / "dictate").mkdir(mode=0o700, parents=True, exist_ok=True)
     rescue_dir = base / "dictate" / "failed"
     # Not named recording-*.wav, so orphan cleanup leaves it alone either way.
     for target in (rescue_dir / name, wav.with_name(name)):

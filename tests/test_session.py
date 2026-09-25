@@ -326,6 +326,7 @@ def test_failed_save_after_failed_transcription_rescues_audio(paths, notes, tmp_
         save=broken_save,
     )
     assert result == "failed"
+    assert (tmp_path / "data" / "dictate").stat().st_mode & 0o777 == 0o700
     rescued = list((tmp_path / "data" / "dictate" / "failed").glob("failed-*.wav"))
     assert len(rescued) == 1 and rescued[0].read_bytes() == b"RIFF"
     assert not list(paths.root.glob("recording-*.wav"))
