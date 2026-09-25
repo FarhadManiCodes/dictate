@@ -142,3 +142,10 @@ def test_save_tightens_existing_permissions(tmp_path):
     assert (tmp_path / "h").stat().st_mode & 0o777 == 0o755, "user-chosen dir left alone"
     assert day.stat().st_mode & 0o777 == 0o700
     assert (day / "history.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_transcribe_cpp_profile_needs_file(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[profiles.g]\nengine = "transcribe-cpp"\nmodel = "org/repo"\n')
+    with pytest.raises(config.ConfigError, match="file"):
+        config.load(path)
