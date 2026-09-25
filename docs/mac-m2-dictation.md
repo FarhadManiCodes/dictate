@@ -12,9 +12,9 @@ set toggle mode.**
   $25 license (1 Mac) *(price from a review, unverified)*.
 - Native Mac app that runs Parakeet on the Neural Engine (via FluidAudio): fast and
   battery-friendly.
-- Searchable history with audio, a personal dictionary and word replacements. Version 1.20
-  added "smarter custom vocabulary" for Parakeet; whether that is real acoustic boosting is
-  likely but *unconfirmed*.
+- Searchable history with audio, a personal dictionary and word replacements. Its Vocabulary
+  doesn't steer Parakeet; only the word replacements and the optional AI Enhancement use it
+  (checked in the source; see "Her own vocabulary").
 - Parakeet doesn't invent text on silence, and VoiceInk uses Silero VAD in front of it (the
   same silence filter as `dictate`).
 - Needs macOS 14 or 15 (sources disagree). Actively maintained (1.31 in September 2026).
@@ -65,9 +65,22 @@ VoiceInk's **Dictionary** holds two lists:
 - **Word Replacements**: fixed corrections for recurring mistakes, like `dictate`'s
   `[replacements]`. A Quick Add shortcut adds either kind while dictating.
 
-Caveat: the docs say Vocabulary "guides supported transcription models and AI enhancement"
-but not *which* models or *how*. With Parakeet it may bias recognition or only help the
-optional AI clean-up step *(unconfirmed)*.
+**Checked in VoiceInk's source (v2.20):** Vocabulary does **not** reach Parakeet. The
+FluidAudio (Parakeet) transcription service never reads it. Vocabulary is used only by the
+cloud providers, the local Whisper models (as a prompt), and the optional **AI Enhancement**
+step, where an LLM (local via Ollama, or cloud) rewrites the transcript. So with local
+Parakeet:
+- **Word Replacements always apply** after transcription, whatever the model.
+- **Vocabulary helps only with AI Enhancement on**. That adds a step and a small risk of the
+  LLM changing her wording.
+- Whisper would use the vocabulary directly, but it's the model family prone to inventing
+  text on silence.
+
+**Importing** `docs/voiceink/philosophy-political-theory.json` (needs VoiceInk **v2.20+**;
+dictionary import was merged on 2026-09-15):
+1. Dictionary → gear icon ("Dictionary Settings") → Import Dictionary → Import.
+2. In the preview, choose **Merge** (the default). It keeps her entries and skips duplicates
+   or conflicts. **Replace** would wipe her current dictionary.
 
 That matters for her field, which is heavy on what speech models get wrong:
 - **names:** Habermas, Foucault, Arendt, Rawls
@@ -81,9 +94,9 @@ Test with her list:
 2. Compare on her voice:
    - `dictate` with her terms as `hotwords` (Qwen3; hotwords fixed this kind of term for the
      user),
-   - plain Parakeet,
-   - VoiceInk with her list in Vocabulary.
-3. If VoiceInk's vocabulary doesn't steer Parakeet, Qwen3 with hotwords on a Mac is possible
+   - plain Parakeet with the word replacements,
+   - Parakeet with AI Enhancement and her Vocabulary.
+3. Since VoiceInk's vocabulary doesn't steer Parakeet, if (1) clearly wins, Qwen3 with hotwords on a Mac is possible
    but less polished: [mlx-qwen3-asr](https://github.com/moona3k/mlx-qwen3-asr/) or llama.cpp
    on Metal.
 
