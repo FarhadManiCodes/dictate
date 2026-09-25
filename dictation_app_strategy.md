@@ -61,6 +61,40 @@ GPU benchmark on the user's 13 clips (8.9 min; references corrected by the user,
 
 Hotwords (Qwen3 only) fixed the vocabulary no model got unaided ("papis", "niche"). The shared Silero VAD gate is what prevents hallucination on silence for every model; without it Qwen3 looped for 13,000 tokens on background noise. llama-server starts per dictation (~1 s with the model cached) and holds nothing between dictations.
 
+### 0.6B vs 1.7B and hotword lessons (2026-09-25, evening)
+
+On the user's 13 clips (llama.cpp, GPU; references drafted by the 0.6B model, so a slight bias
+toward it):
+
+| Setup | WER | Inserted words | No-speech hallucinations | Time per 60 s |
+|---|---|---|---|---|
+| **0.6B + hotwords (default)** | **3.4%** | 10 | 0/3 | 3.5 s |
+| 0.6B, no hotwords | 4.3% | 7 | 0/3 | 3.4 s |
+| 1.7B + hotwords | 4.1% | 6 | 0/3 | 6.5 s |
+| 1.7B, no hotwords | 5.8% | 9 | 0/3 | 6.3 s |
+
+For the user, 1.7B is slower and not more accurate, so the default stays 0.6B.
+
+On one 58 s recording by his wife (a political philosopher), the reference phrases were
+"digipolitical as a coined word", "epistemic apparatus" and "See how it did":
+- The 1.7B model heard her general speech better ("epistemic apparatus", "See how it did").
+- Only the 0.6B model, given a **short** list of her coinages, produced "digipolitical". The
+  1.7B model ignored the hint.
+- A long 87-term list diluted the hint: the 0.6B produced "digital-political".
+
+Lessons:
+- The best model is speaker-dependent; benchmark per person.
+- Hotwords help every model. Keep the list short and made of genuinely unusual words.
+- Use replacements for recurring errors ("coin board" -> "coined word").
+- Fine-tuning has little headroom for the user at 3.4%. It could help her more (accent,
+  coinages), but the cost is 1-2 h of corrected speech. A `dictate fix` correction command
+  would build that dataset while suggesting hotwords and replacements.
+
+Next steps agreed:
+1. A separate config file for her (`DICTATE_CONFIG`).
+2. `dictate fix`.
+3. Her 10-15 clips, to decide 0.6B vs 1.7B for her.
+
 ## Language: Python
 
 - The inference work runs in onnxruntime (C++) whatever the language, so Python adds almost no overhead on the hot path.
