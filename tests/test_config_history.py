@@ -18,18 +18,15 @@ def test_config_overrides_and_merges_profiles(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text(
         'max_seconds = 30\nkeep_audio = false\nhistory_dir = "~/h"\n'
-        '[profiles.parakeet-cpu]\nquantization = "none"\n'
+        '[profiles.en]\nhotwords = ""\n'
         '[profiles.fa]\nengine = "hf-ctc"\nmodel = "omni"\n'
     )
     cfg = config.load(path)
     assert cfg.max_seconds == 30
     assert cfg.keep_audio is False
     assert not str(cfg.history_dir).startswith("~")
-    assert cfg.profiles["parakeet-cpu"] == {
-        "engine": "onnx-asr",
-        "model": "nemo-parakeet-tdt-0.6b-v2",
-        "quantization": "none",
-    }
+    assert cfg.profiles["en"]["hotwords"] == ""
+    assert cfg.profiles["en"]["model"] == config.DEFAULT_PROFILES["en"]["model"]
     assert cfg.profiles["fa"] == {"engine": "hf-ctc", "model": "omni"}
 
 
@@ -181,8 +178,9 @@ def test_hotwords_reach_only_engines_that_take_them(monkeypatch):
     seen = {}
     monkeypatch.setattr(engines, "load", lambda engine, **options: seen.update({engine: options}))
     cfg = config.Config(hotwords=["papis", "niche"])
+    cfg.profiles["gpu"] = {"engine": "transcribe-cpp", "model": "m", "file": "f"}
     cli.load_engine(cfg, "en")
-    cli.load_engine(cfg, "parakeet")
+    cli.load_engine(cfg, "gpu")
     assert seen["llama-cpp"]["hotwords"] == "papis, niche"
     assert "hotwords" not in seen["transcribe-cpp"]
 
@@ -207,9 +205,13 @@ def test_missing_llama_server_fails_before_recording(monkeypatch, tmp_path):
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    (tmp_path / "dictate").mkdir()
+    (tmp_path / "dictate" / "config.toml").write_text(
+        '[profiles.cpu]\nengine = "onnx-asr"\nmodel = "nemo-parakeet-tdt-0.6b-v2"\n'
+    )
     with pytest.raises(config.ConfigError, match="llama-server"):
         cli.load_config("en")
-    cli.load_config("parakeet")
+    cli.load_config("cpu")
 
 
 def test_profile_hotwords_are_length_checked_too(tmp_path):

@@ -7,7 +7,7 @@ from pathlib import Path
 from dictate.engines import ENGINE_OPTIONS, REQUIRED_OPTIONS
 
 # Chosen by benchmark on the user's voice (dictation_app_strategy.md): Qwen3-ASR 0.6B on the
-# GPU via llama.cpp, which also takes hotwords. The others are fallbacks.
+# GPU via llama.cpp, which also takes hotwords. Other engines can be set up as profiles.
 DEFAULT_PROFILES = {
     "en": {
         "engine": "llama-cpp",
@@ -15,12 +15,6 @@ DEFAULT_PROFILES = {
         "file": "Qwen3-ASR-0.6B-Q8_0.gguf",
         "mmproj": "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
     },
-    "parakeet": {
-        "engine": "transcribe-cpp",
-        "model": "handy-computer/parakeet-tdt-0.6b-v3-gguf",
-        "file": "parakeet-tdt-0.6b-v3-Q8_0.gguf",
-    },
-    "parakeet-cpu": {"engine": "onnx-asr", "model": "nemo-parakeet-tdt-0.6b-v2"},
 }
 
 

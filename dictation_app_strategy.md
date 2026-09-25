@@ -45,7 +45,7 @@ The history log (text + audio) doubles as the future fine-tuning dataset.
 
 ## Decision (2026-09-25)
 
-Default: **Qwen3-ASR 0.6B (Q8_0 GGUF) on the Radeon 780M via llama.cpp**, with hotwords as context and a replacement list. Fallback: Parakeet TDT v3 via transcribe.cpp (`--profile parakeet`), and Parakeet v2 on the CPU (`--profile parakeet-cpu`).
+Default: **Qwen3-ASR 0.6B (Q8_0 GGUF) on the Radeon 780M via llama.cpp**, with hotwords as context and a replacement list. No built-in fallback (removed 2026-09-25 by choice); a Parakeet profile can be added in the config if ever needed, e.g. `engine = "transcribe-cpp"` with `handy-computer/parakeet-tdt-0.6b-v3-gguf`.
 
 GPU benchmark on the user's 13 clips (8.9 min; references corrected by the user, drafted by Qwen3, so a small bias toward it remains). Rows are transcribe.cpp unless noted:
 

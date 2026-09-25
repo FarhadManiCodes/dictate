@@ -1,8 +1,8 @@
 # dictate
 
 Toggle-to-talk voice dictation: press a hotkey, speak, press it again, and the transcript is
-on the clipboard. Runs locally: Qwen3-ASR on the GPU via llama.cpp by default (with
-hotwords), Parakeet via transcribe.cpp or onnx-asr as fallbacks.
+on the clipboard. Runs locally: Qwen3-ASR on the GPU via llama.cpp (with hotwords). Other
+engines (onnx-asr, transcribe.cpp) can be added as profiles in the config.
 
 ```sh
 sudo pacman -S llama-cpp ggml-vulkan   # for the default profile
