@@ -56,6 +56,41 @@ didn't match the leaderboard. The same method works for her:
 3. Run `dictate bench samples-her --profile parakeet --profile en` to compare Parakeet and
    Qwen3-ASR on her voice.
 
+## Her own vocabulary (philosophy, political science)
+
+VoiceInk's **Dictionary** holds two lists:
+- **Vocabulary**: terms to recognise. Several can be pasted at once, separated by commas. The
+  whole dictionary can be exported and imported as JSON, which makes it easy to keep one list
+  and move it between Macs.
+- **Word Replacements**: fixed corrections for recurring mistakes, like `dictate`'s
+  `[replacements]`. A Quick Add shortcut adds either kind while dictating.
+
+Caveat: the docs say Vocabulary "guides supported transcription models and AI enhancement"
+but not *which* models or *how*. With Parakeet it may bias recognition or only help the
+optional AI clean-up step *(unconfirmed)*.
+
+That matters for her field, which is heavy on what speech models get wrong:
+- **names:** Habermas, Foucault, Arendt, Rawls
+- **German and French terms:** Dasein, Weltanschauung, raison d'état
+- **Greek terms:** eudaimonia, phronesis
+- **coined words:** securitization, governmentality
+
+Test with her list:
+1. She writes her terms (about 50–200) and records 10–15 clips that use them, plus 3
+   no-speech clips.
+2. Compare on her voice:
+   - `dictate` with her terms as `hotwords` (Qwen3; hotwords fixed this kind of term for the
+     user),
+   - plain Parakeet,
+   - VoiceInk with her list in Vocabulary.
+3. If VoiceInk's vocabulary doesn't steer Parakeet, Qwen3 with hotwords on a Mac is possible
+   but less polished: [mlx-qwen3-asr](https://github.com/moona3k/mlx-qwen3-asr/) or llama.cpp
+   on Metal.
+
+Sources: [Vocabulary](https://tryvoiceink.com/docs/vocabulary),
+[Word Replacements](https://tryvoiceink.com/docs/word-replacements),
+[JSON import/export (PR #937)](https://github.com/Beingpax/VoiceInk/pull/937).
+
 ## Do it yourself instead (porting `dictate`)
 
 Most of it carries over: the engines, VAD, history, config, replacements and bench. llama.cpp
@@ -78,7 +113,7 @@ prefer a packaged app.
 
 1. How much RAM does her M2 have (8, 16 or 24 GB), and which macOS version?
 2. Is a one-time $25 fine, or should it be free?
-3. Roughly how many custom terms does she need?
+3. Her term list (see "Her own vocabulary").
 4. Test on her voice first (see above)?
 
 ## Sources
