@@ -63,7 +63,7 @@ def restore_signals():
 
 
 def send_when_recording(paths: session.Paths, sig: int) -> threading.Thread:
-    # Thread-directed, so it reaches the main thread's sigtimedwait rather than this
+    # Thread-directed, so it stays pending on the main thread rather than this
     # thread, which does not block the signal.
     main = threading.main_thread().ident
 
@@ -286,6 +286,15 @@ def test_cancel_in_other_process(paths):
     stdout, _ = proc.communicate(timeout=10)
     assert stdout.strip() == "cancelled"
     assert not (paths.root / "clipboard.txt").exists()
+
+
+def test_session_found_via_ps_without_proc(paths, monkeypatch):
+    monkeypatch.setattr(session, "HAS_PROC", False)
+    proc = spawn_fake_session(paths)
+    assert session.cancel(paths)
+    stdout, _ = proc.communicate(timeout=10)
+    assert stdout.strip() == "cancelled"
+    assert not session._is_session(os.getpid())
 
 
 def test_transcription_failure_keeps_audio(paths, notes):

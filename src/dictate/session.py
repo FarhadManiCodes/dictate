@@ -25,7 +25,8 @@ STOP = signal.SIGUSR1
 CANCEL = signal.SIGUSR2
 SESSION_SIGNALS = {STOP, CANCEL, signal.SIGTERM, signal.SIGINT}
 STARTUP_TIMEOUT = 5.0
-POLL_SECONDS = 0.5
+HAS_PROC = Path("/proc/self").exists()  # Linux; elsewhere ps
+POLL_SECONDS = 0.05
 
 
 def runtime_dir() -> Path:
@@ -62,12 +63,27 @@ def locked(paths: Paths) -> Iterator[None]:
         yield
 
 
-def _is_session(pid: int) -> bool:
+def _cmdline(pid: int) -> list[str]:
+    if HAS_PROC:
+        try:
+            return Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            return []
     try:
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
-    return b"dictate" in cmdline and b"_session" in cmdline
+        out = subprocess.run(
+            ["ps", "-ww", "-o", "command=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return out.stdout.split()
+
+
+def _is_session(pid: int) -> bool:
+    cmdline = _cmdline(pid)
+    return "dictate" in cmdline and "_session" in cmdline
 
 
 def live_pid(paths: Paths) -> int | None:
@@ -165,13 +181,15 @@ class _Loader(threading.Thread):
 
 def _wait_for_signal(recorder: Recorder, max_seconds: float) -> int | None:
     """Return the signal that ended recording, or None on timeout or recorder death."""
+    # Polls sigpending rather than sigtimedwait, which macOS lacks. The signals are blocked,
+    # so sigwait on a pending one returns at once.
     deadline = time.monotonic() + max_seconds
-    while (remaining := deadline - time.monotonic()) > 0:
-        info = signal.sigtimedwait(SESSION_SIGNALS, min(POLL_SECONDS, remaining))
-        if info is not None:
-            return info.si_signo
+    while time.monotonic() < deadline:
+        if pending := signal.sigpending() & SESSION_SIGNALS:
+            return signal.sigwait(pending)
         if not recorder.alive():
             return None
+        time.sleep(POLL_SECONDS)
     return None
 
 
