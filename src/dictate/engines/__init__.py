@@ -39,6 +39,14 @@ ENGINES: dict[str, Callable[..., Engine]] = {
     "transcribe-cpp": _transcribe_cpp,
 }
 
+# Where each engine lives, so a caller can import it up front (bench keeps it out of timing).
+ENGINE_MODULES: dict[str, str] = {
+    "onnx-asr": "dictate.engines.onnx_asr",
+    "hf-ctc": "dictate.engines.hf",
+    "hf-qwen3": "dictate.engines.hf",
+    "transcribe-cpp": "dictate.engines.transcribe_cpp",
+}
+
 # Profile keys each engine accepts, so config typos fail at load rather than mid-dictation.
 ENGINE_OPTIONS: dict[str, set[str]] = {
     "onnx-asr": {"model", "quantization"},

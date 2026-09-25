@@ -149,3 +149,9 @@ def test_transcribe_cpp_profile_needs_file(tmp_path):
     path.write_text('[profiles.g]\nengine = "transcribe-cpp"\nmodel = "org/repo"\n')
     with pytest.raises(config.ConfigError, match="file"):
         config.load(path)
+
+
+def test_every_engine_has_a_module_and_options():
+    from dictate import engines
+
+    assert set(engines.ENGINES) == set(engines.ENGINE_MODULES) == set(engines.ENGINE_OPTIONS)

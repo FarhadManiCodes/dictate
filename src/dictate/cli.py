@@ -1,4 +1,5 @@
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -135,6 +136,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
     results, notes = bench.merge_saved(previous, clips_id, cfg.profiles)
     for note in notes:
         print(note, file=sys.stderr)
+    for module in {engines.ENGINE_MODULES[cfg.profiles[n]["engine"]] for n in profiles}:
+        importlib.import_module(module)
     for name in profiles:
         print(f"running {name}…", file=sys.stderr, flush=True)
         result = bench.run(name, lambda name=name: load_engine(cfg, name), clips)

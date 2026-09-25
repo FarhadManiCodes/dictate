@@ -98,11 +98,37 @@ def run(profile: str, factory: Callable[[], Engine], clips: list[Clip]) -> Resul
     return result
 
 
+# Spelling style, not recognition: mapped the same way on both sides.
+EQUIVALENTS = {
+    "1st": "first",
+    "2nd": "second",
+    "3rd": "third",
+    "4th": "fourth",
+    "5th": "fifth",
+    "let's": "let us",
+    "i'm": "i am",
+    "it's": "it is",
+    "that's": "that is",
+    "don't": "do not",
+    "can't": "cannot",
+    "we're": "we are",
+    "you're": "you are",
+    "there's": "there is",
+    "what's": "what is",
+    "isn't": "is not",
+    "i've": "i have",
+    "we'll": "we will",
+    "i'll": "i will",
+    "okay": "ok",
+}
+
+
 def normalize(text: str) -> str:
     text = text.translate(APOSTROPHES).lower()
     text = re.sub(r"[^\w']+|_", " ", text)
     text = re.sub(r"(?<!\w)'|'(?!\w)", " ", text)
-    return " ".join(w for w in text.split() if w not in FILLERS)
+    words = (EQUIVALENTS.get(w, w) for w in text.split() if w not in FILLERS)
+    return " ".join(words)
 
 
 def fingerprint(clips: list[Clip]) -> str:

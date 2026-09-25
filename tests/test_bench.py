@@ -42,7 +42,7 @@ def test_load_clips(clips):
 
 
 def test_normalize_ignores_case_and_punctuation():
-    assert bench.normalize("Hello, World! It's  fine.") == "hello world it's fine"
+    assert bench.normalize("Hello, World! It's  fine.") == "hello world it is fine"
 
 
 def test_summary_scores_words_formatting_and_hallucinations(clips):
@@ -70,7 +70,7 @@ def test_summary_without_references(tmp_path):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("Don’t stop", "don't stop"),
+        ("Don’t stop", "do not stop"),
         ("She said 'hello'.", "she said hello"),
         ("snake_case e-mail", "snake case e mail"),
     ],
@@ -195,3 +195,9 @@ def test_fingerprint_changes_with_audio_and_formatting(tmp_path):
 )
 def test_merge_survives_hand_edited_results(saved):
     assert bench.merge_saved(saved, "c", {"a": {}})[0] == {}
+
+
+def test_normalize_maps_spelling_style():
+    assert bench.normalize("The 3rd idea, let's say I'm okay") == bench.normalize(
+        "the third idea let us say i am ok"
+    )
