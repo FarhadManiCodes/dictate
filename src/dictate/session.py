@@ -99,7 +99,8 @@ def _signal(pid: int, sig: int) -> bool:
 def spawn_session(paths: Paths, profile: str) -> subprocess.Popen:
     with open(paths.log, "a") as log:
         return subprocess.Popen(
-            [sys.executable, "-m", "dictate", "_session", "--profile", profile],
+            # -P: don't put the cwd on sys.path, so a stray dictate/ there can't shadow us.
+            [sys.executable, "-P", "-m", "dictate", "_session", "--profile", profile],
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,

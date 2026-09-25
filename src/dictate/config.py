@@ -24,6 +24,9 @@ DEFAULT_PROFILES = {
 }
 
 
+HOTWORDS_MAX_CHARS = 4000
+
+
 def _xdg(var: str, fallback: str) -> Path:
     return Path(os.environ.get(var) or Path.home() / fallback)
 
@@ -92,9 +95,7 @@ def _parse(data: dict) -> Config:
         if not (isinstance(words, list) and all(isinstance(w, str) for w in words)):
             raise ConfigError("hotwords must be a list of strings")
         cfg.hotwords = [w.strip() for w in words if w.strip()]
-        # They share the model's 4096-token context with up to 60 s of audio (~800 tokens).
-        if len(", ".join(cfg.hotwords)) > 4000:
-            raise ConfigError("hotwords list is too long (keep it under ~300 terms)")
+        _check_hotwords("hotwords", ", ".join(cfg.hotwords))
     if "replacements" in data:
         table = data["replacements"]
         if not (isinstance(table, dict) and all(isinstance(v, str) for v in table.values())):
@@ -136,3 +137,10 @@ def _check_profile(name: str, profile: dict) -> None:
         raise ConfigError(f"profile {name!r}: {engine} needs {sorted(missing)}")
     if not all(isinstance(v, str) for v in profile.values()):
         raise ConfigError(f"profile {name!r}: values must be strings")
+    _check_hotwords(f"profile {name!r}: hotwords", profile.get("hotwords", ""))
+
+
+def _check_hotwords(label: str, joined: str) -> None:
+    # They share the model's 4096-token context with up to 60 s of audio (~800 tokens).
+    if len(joined) > HOTWORDS_MAX_CHARS:
+        raise ConfigError(f"{label} is too long (keep it under ~300 terms)")

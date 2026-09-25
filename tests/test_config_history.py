@@ -210,3 +210,10 @@ def test_missing_llama_server_fails_before_recording(monkeypatch, tmp_path):
     with pytest.raises(config.ConfigError, match="llama-server"):
         cli.load_config("en")
     cli.load_config("parakeet")
+
+
+def test_profile_hotwords_are_length_checked_too(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(f'[profiles.en]\nhotwords = "{"x" * 5000}"\n')
+    with pytest.raises(config.ConfigError, match="too long"):
+        config.load(path)
