@@ -60,6 +60,8 @@ name = "dictate"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "huggingface-hub" },
+    { name = "numpy" },
     { name = "onnx-asr", extra = ["cpu", "hub"] },
     { name = "transcribe-cpp" },
 ]
@@ -80,6 +82,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "huggingface-hub", specifier = ">=0.30" },
+    { name = "numpy", specifier = ">=1.26" },
     { name = "onnx-asr", extras = ["cpu", "hub"], specifier = ">=0.12" },
     { name = "transcribe-cpp", specifier = ">=0.2.4" },
 ]

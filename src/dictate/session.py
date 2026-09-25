@@ -242,7 +242,7 @@ def run_session(
         try:
             if loader.engine is None:
                 raise RuntimeError(f"model: {loader.error}")
-            text = postprocess(loader.engine.transcribe(wav))
+            text = loader.engine.transcribe(wav)
         except Exception as exc:
             # Keep the audio so the dictation can be re-transcribed later.
             error = str(exc) or type(exc).__name__
@@ -251,6 +251,10 @@ def run_session(
                 kept = _rescue(wav, pid)
             notify("Dictation failed", f"{error}\n{kept}", "critical", tag=tag)
             return "failed"
+        try:
+            text = postprocess(text)
+        except Exception as exc:  # a bad replacement rule must not cost the transcript
+            print(f"postprocess: {exc}", file=sys.stderr)
         if not text:
             notify("No speech detected", timeout_ms=2000, tag=tag)
             return "empty"

@@ -185,3 +185,28 @@ def test_hotwords_reach_only_engines_that_take_them(monkeypatch):
     cli.load_engine(cfg, "parakeet")
     assert seen["llama-cpp"]["hotwords"] == "papis, niche"
     assert "hotwords" not in seen["transcribe-cpp"]
+
+
+def test_replacement_keys_are_trimmed_and_duplicates_rejected(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[replacements]\n" papis  ask " = "papis-ask"\n')
+    assert config.load(path).replacements == {"papis ask": "papis-ask"}
+    path.write_text('[replacements]\n"Foo" = "a"\n"foo" = "b"\n')
+    with pytest.raises(config.ConfigError, match="duplicates"):
+        config.load(path)
+
+
+def test_bench_shortlist_names_real_profiles():
+    from dictate import cli
+
+    assert set(cli.SHORTLIST) <= set(config.DEFAULT_PROFILES)
+
+
+def test_missing_llama_server_fails_before_recording(monkeypatch, tmp_path):
+    from dictate import cli
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    with pytest.raises(config.ConfigError, match="llama-server"):
+        cli.load_config("en")
+    cli.load_config("parakeet")

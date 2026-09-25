@@ -5,14 +5,19 @@ description = "Toggle-to-talk voice dictation to the clipboard"
 readme = "README.md"
 requires-python = ">=3.12"
 # llama-cpp profiles also need the system llama-server (Arch: llama-cpp + ggml-vulkan).
-dependencies = ["onnx-asr[cpu,hub]>=0.12", "transcribe-cpp>=0.2.4"]
+dependencies = [
+    "onnx-asr[cpu,hub]>=0.12",
+    "transcribe-cpp>=0.2.4",
+    "numpy>=1.26",
+    "huggingface-hub>=0.30",
+]
 
 [project.scripts]
 dictate = "dictate.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
-# Model comparison only; the installed tool stays onnx-asr-only.
+# Model comparison only (torch-based engines and WER scoring); not needed for dictation.
 bench = [
     "jiwer>=4",
     "transformers>=5.16",

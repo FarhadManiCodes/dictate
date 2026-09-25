@@ -2,6 +2,7 @@ import argparse
 import importlib
 import json
 import os
+import shutil
 import sys
 import time
 import urllib.error
@@ -20,23 +21,32 @@ def load_config(profile: str | None = None) -> config.Config:
         return cfg
     if profile not in cfg.profiles:
         raise config.ConfigError(f"unknown profile {profile!r}; choose from {sorted(cfg.profiles)}")
-    needs = {
-        "hf-ctc": "transformers",
-        "hf-qwen3": "transformers",
-        "transcribe-cpp": "transcribe_cpp",
-    }
-    module = needs.get(cfg.profiles[profile]["engine"])
+    engine = cfg.profiles[profile]["engine"]
+    module = {"hf-ctc": "transformers", "hf-qwen3": "transformers"}.get(engine)
     if module and not find_spec(module):
         raise config.ConfigError(f"profile {profile!r} needs `uv sync --group bench`")
+    # Checked here so toggle refuses before recording rather than failing at stop.
+    if engine == "llama-cpp" and not shutil.which("llama-server"):
+        raise config.ConfigError(
+            f"profile {profile!r} needs llama-server (Arch: pacman -S llama-cpp ggml-vulkan)"
+        )
     return cfg
 
 
-def load_engine(cfg: config.Config, profile: str) -> engines.Engine:
+def effective_options(cfg: config.Config, profile: str) -> dict:
+    """The profile plus global hotwords where the engine takes them.
+
+    A profile-level `hotwords` (even "") overrides the global list.
+    """
     options = dict(cfg.profiles[profile])
-    engine = options.pop("engine")
-    if cfg.hotwords and "hotwords" in engines.ENGINE_OPTIONS[engine]:
+    if cfg.hotwords and "hotwords" in engines.ENGINE_OPTIONS[options["engine"]]:
         options.setdefault("hotwords", ", ".join(cfg.hotwords))
-    return engines.load(engine, **options)
+    return options
+
+
+def load_engine(cfg: config.Config, profile: str) -> engines.Engine:
+    options = effective_options(cfg, profile)
+    return engines.load(options.pop("engine"), **options)
 
 
 def paths() -> session.Paths:
@@ -46,7 +56,11 @@ def paths() -> session.Paths:
 def cmd_transcribe(args: argparse.Namespace) -> int:
     cfg = load_config(args.profile)
     t0 = time.perf_counter()
-    engine = load_engine(cfg, args.profile)
+    try:
+        engine = load_engine(cfg, args.profile)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"dictate: could not load {args.profile!r}: {exc}", file=sys.stderr)
+        return 1
     t1 = time.perf_counter()
     try:
         text = apply_replacements(engine.transcribe(args.file), cfg.replacements)
@@ -118,7 +132,7 @@ def cmd_session(args: argparse.Namespace) -> int:
     return 1 if result == "failed" else 0
 
 
-SHORTLIST = ["parakeet-v2", "parakeet-v3", "granite-ctc", "qwen3-asr"]
+SHORTLIST = list(config.DEFAULT_PROFILES)
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
@@ -147,7 +161,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
         previous = json.loads(out.read_text()) if out.exists() else None
     except ValueError:
         previous = {"unreadable": True}
-    results, notes = bench.merge_saved(previous, clips_id, cfg.profiles)
+    effective = {name: effective_options(cfg, name) for name in cfg.profiles}
+    results, notes = bench.merge_saved(previous, clips_id, effective)
     for note in notes:
         print(note, file=sys.stderr)
     for module in {engines.ENGINE_MODULES[cfg.profiles[n]["engine"]] for n in profiles}:
@@ -155,7 +170,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     for name in profiles:
         print(f"running {name}…", file=sys.stderr, flush=True)
         result = bench.run(name, lambda name=name: load_engine(cfg, name), clips)
-        results[name] = {**bench.summarize(result, clips), "config": cfg.profiles[name]}
+        results[name] = {**bench.summarize(result, clips), "config": effective[name]}
         # Saved per profile, so a crash or Ctrl+C keeps what already finished.
         data = {"version": bench.RESULTS_VERSION, "clips": clips_id, "profiles": results}
         tmp = out.with_suffix(".tmp")

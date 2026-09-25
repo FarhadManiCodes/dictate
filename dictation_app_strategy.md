@@ -47,11 +47,13 @@ The history log (text + audio) doubles as the future fine-tuning dataset.
 
 Default: **Qwen3-ASR 0.6B (Q8_0 GGUF) on the Radeon 780M via llama.cpp**, with hotwords as context and a replacement list. Fallback: Parakeet TDT v3 via transcribe.cpp (`--profile parakeet`), and Parakeet v2 on the CPU (`--profile parakeet-cpu`).
 
-GPU benchmark on the user's 13 clips (8.7 min; references corrected by the user, drafted by Qwen3, so a small bias toward it remains):
+GPU benchmark on the user's 13 clips (8.9 min; references corrected by the user, drafted by Qwen3, so a small bias toward it remains). Rows are transcribe.cpp unless noted:
 
 | Model (≤1.5B, GPU) | WER | Inserted words | Hallucinated on no-speech | Time per 60 s | RAM + GPU memory |
 |---|---|---|---|---|---|
-| Qwen3-ASR 0.6B | 3.8% | 3 | 0/3 | 1.8 s | ~1.4 GB (transcribe.cpp), ~2.2 GB (llama.cpp) |
+| **Qwen3-ASR 0.6B, llama.cpp + hotwords (shipped default)** | **2.9%** | 8 | 0/3 | 2.5 s | ~2.2 GB |
+| Qwen3-ASR 0.6B, llama.cpp, no hotwords | 4.3% | 7 | 0/3 | 2.4 s | ~2.2 GB |
+| Qwen3-ASR 0.6B | 3.8% | 3 | 0/3 | 1.8 s | ~1.4 GB |
 | MOSS 0.9B | 4.9% | 9 | 0/3 | 4.9 s | |
 | Parakeet TDT v3 | 5.5% | 13 | 0/3 | 0.9 s | ~0.95 GB |
 | Granite TurboCTC | 8.3% | 9 | 0/3 | 1.2 s | |

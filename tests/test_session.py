@@ -329,3 +329,24 @@ def test_failed_save_after_failed_transcription_rescues_audio(paths, notes, tmp_
     rescued = list((tmp_path / "data" / "dictate" / "failed").glob("failed-*.wav"))
     assert len(rescued) == 1 and rescued[0].read_bytes() == b"RIFF"
     assert not list(paths.root.glob("recording-*.wav"))
+
+
+def test_postprocess_applies_and_a_failing_one_keeps_the_text(paths, notes):
+    copied: list[str] = []
+    session.run_session(
+        paths,
+        lambda: FakeEngine("raw text"),
+        0.1,
+        recorder_factory=FakeRecorder,
+        copy=copied.append,
+        postprocess=str.upper,
+    )
+    session.run_session(
+        paths,
+        lambda: FakeEngine("raw text"),
+        0.1,
+        recorder_factory=FakeRecorder,
+        copy=copied.append,
+        postprocess=lambda t: 1 / 0,
+    )
+    assert copied == ["RAW TEXT", "raw text"]

@@ -92,11 +92,21 @@ def _parse(data: dict) -> Config:
         if not (isinstance(words, list) and all(isinstance(w, str) for w in words)):
             raise ConfigError("hotwords must be a list of strings")
         cfg.hotwords = [w.strip() for w in words if w.strip()]
+        # They share the model's 4096-token context with up to 60 s of audio (~800 tokens).
+        if len(", ".join(cfg.hotwords)) > 4000:
+            raise ConfigError("hotwords list is too long (keep it under ~300 terms)")
     if "replacements" in data:
         table = data["replacements"]
         if not (isinstance(table, dict) and all(isinstance(v, str) for v in table.values())):
             raise ConfigError("replacements must be a table of strings")
-        cfg.replacements = {k: v for k, v in table.items() if k.strip()}
+        cfg.replacements = {}
+        for key, value in table.items():
+            phrase = " ".join(key.split())
+            if not phrase:
+                continue
+            if phrase.lower() in {k.lower() for k in cfg.replacements}:
+                raise ConfigError(f"replacements: {key!r} duplicates another key")
+            cfg.replacements[phrase] = value
 
     profiles = data.get("profiles", {})
     if not isinstance(profiles, dict):
