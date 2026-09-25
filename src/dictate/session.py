@@ -210,6 +210,7 @@ def run_session(
     recorder = recorder_factory(wav)
     recorder.start()
     released = False
+    loader = None
     try:
         signal.pthread_sigmask(signal.SIG_BLOCK, SESSION_SIGNALS)
         _write_pidfile(paths, pid)
@@ -264,6 +265,8 @@ def run_session(
         notify("Dictation failed", str(exc), "critical", tag=tag)
         raise
     finally:
+        if loader is not None and not loader.is_alive() and loader.engine is not None:
+            engines.close(loader.engine)
         if recorder.alive():
             recorder.stop()
         if not released:

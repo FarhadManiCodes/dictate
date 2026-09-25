@@ -48,6 +48,8 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     except (OSError, ValueError, wave.Error) as exc:
         print(f"dictate: {args.file}: {exc}", file=sys.stderr)
         return 1
+    finally:
+        engines.close(engine)
     t2 = time.perf_counter()
     print(text)
     if args.timing:
@@ -162,14 +164,17 @@ def cmd_bench(args: argparse.Namespace) -> int:
 def draft_refs(cfg: config.Config, profile: str, clips: list) -> int:
     missing = [c for c in clips if c.reference is None]
     engine = load_engine(cfg, profile)
-    for clip in missing:
-        text = engine.transcribe(clip.wav)
-        if not text:
-            # An empty .txt means "no speech", so never write one on the model's word.
-            print(f"EMPTY draft for {clip.wav.name}: if it has no speech, create an empty .txt")
-            continue
-        clip.wav.with_suffix(".txt").write_text(text + "\n")
-        print(f"drafted {clip.wav.with_suffix('.txt').name}")
+    try:
+        for clip in missing:
+            text = engine.transcribe(clip.wav)
+            if not text:
+                # An empty .txt means "no speech", so never write one on the model's word.
+                print(f"EMPTY draft for {clip.wav.name}: if it has no speech, create an empty .txt")
+                continue
+            clip.wav.with_suffix(".txt").write_text(text + "\n")
+            print(f"drafted {clip.wav.with_suffix('.txt').name}")
+    finally:
+        engines.close(engine)
     print(
         f"Drafts come from {profile}, which biases WER toward it until they're corrected. "
         "Fix every draft to match what was actually said (fillers like um/uh are ignored "

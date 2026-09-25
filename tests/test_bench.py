@@ -201,3 +201,17 @@ def test_normalize_maps_spelling_style():
     assert bench.normalize("The 3rd idea, let's say I'm okay") == bench.normalize(
         "the third idea let us say i am ok"
     )
+
+
+def test_run_closes_engine_even_when_clips_fail(clips):
+    class Closing(ScriptedEngine):
+        closed = False
+
+        def transcribe(self, wav_path: Path) -> str:
+            raise RuntimeError("boom")
+
+        def close(self) -> None:
+            Closing.closed = True
+
+    bench.run("x", lambda: Closing({}), clips)
+    assert Closing.closed

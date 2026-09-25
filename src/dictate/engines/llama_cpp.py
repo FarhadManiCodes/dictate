@@ -1,0 +1,148 @@
+"""Qwen3-ASR (or another llama.cpp audio model) through a private `llama-server` on the GPU.
+
+The server lives as long as the engine: each dictation starts one (about a second with the
+model cached) and nothing stays resident. Hotwords go in as the system prompt, which
+Qwen3-ASR uses as recognition context.
+"""
+
+import base64
+import io
+import json
+import os
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import wave
+from pathlib import Path
+
+import numpy as np
+from huggingface_hub import hf_hub_download, try_to_load_from_cache
+
+from dictate.engines.audio import SAMPLE_RATE, read_wav
+from dictate.engines.vad import SpeechSegmenter
+
+STARTUP_TIMEOUT = 60.0
+
+
+def _cached(repo: str, file: str) -> str:
+    path = try_to_load_from_cache(repo, file)
+    return path if isinstance(path, str) else hf_hub_download(repo, file)
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _wav_bytes(audio: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+    return buf.getvalue()
+
+
+class LlamaCppEngine:
+    def __init__(self, model: str, file: str, mmproj: str, hotwords: str = "", vad: str = "on"):
+        if vad not in ("on", "off"):
+            raise ValueError(f"vad must be 'on' or 'off', not {vad!r}")
+        binary = shutil.which("llama-server")
+        if binary is None:
+            raise RuntimeError("llama-server not found; install llama-cpp and ggml-vulkan")
+        self._hotwords = hotwords.strip()
+        self._segmenter = SpeechSegmenter() if vad == "on" else None
+        self._port = _free_port()
+        self._log = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the server
+        server = shlex.join([
+            binary, "-m", _cached(model, file), "--mmproj", _cached(model, mmproj),
+            "-ngl", "99", "-c", "4096", "-np", "1",
+            "--host", "127.0.0.1", "--port", str(self._port),
+        ])  # fmt: skip
+        # The engine is built in a loader thread, so PR_SET_PDEATHSIG (which fires when the
+        # creating *thread* exits) can't tie the server to us. Instead the server runs under
+        # a small bash supervisor that also watches our pid: whichever ends first, it stops
+        # the other. close() kills the supervisor's whole process group.
+        script = (
+            f"{server} & srv=$!; tail --pid={os.getpid()} -f /dev/null & watch=$!; "
+            "wait -n; kill $srv $watch 2>/dev/null; wait"
+        )
+        self._server = subprocess.Popen(
+            ["bash", "-c", script],
+            stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log,
+            start_new_session=True,
+        )  # fmt: skip
+        try:
+            self._wait_ready()
+        except BaseException:
+            self.close()
+            raise
+
+    def _url(self, path: str) -> str:
+        return f"http://127.0.0.1:{self._port}{path}"
+
+    def _wait_ready(self) -> None:
+        deadline = time.monotonic() + STARTUP_TIMEOUT
+        while time.monotonic() < deadline:
+            if self._server.poll() is not None:
+                self._log.seek(0)
+                tail = self._log.read().decode(errors="replace").strip().splitlines()[-3:]
+                raise RuntimeError("llama-server exited: " + " | ".join(tail))
+            try:
+                with urllib.request.urlopen(self._url("/health"), timeout=1) as r:
+                    if r.status == 200:
+                        return
+            except (urllib.error.URLError, ConnectionError, TimeoutError):
+                pass
+            time.sleep(0.1)
+        raise RuntimeError(f"llama-server not ready after {STARTUP_TIMEOUT:.0f}s")
+
+    def _transcribe(self, audio: np.ndarray) -> str:
+        messages = [{"role": "system", "content": self._hotwords}] if self._hotwords else []
+        messages.append({"role": "user", "content": [{
+            "type": "input_audio",
+            "input_audio": {"data": base64.b64encode(_wav_bytes(audio)).decode(), "format": "wav"},
+        }]})  # fmt: skip
+        # The cap stops an autoregressive runaway; ~4 tokens/s of speech, with headroom.
+        body = {"messages": messages, "temperature": 0,
+                "max_tokens": 64 + int(audio.size / SAMPLE_RATE * 8)}  # fmt: skip
+        request = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            json.dumps(body).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=120) as r:
+            text = json.load(r)["choices"][0]["message"]["content"]
+        # Qwen3-ASR prefixes its detected language: "language English<asr_text>...".
+        return text.split("<asr_text>", 1)[-1].strip()
+
+    def transcribe(self, wav_path: Path) -> str:
+        audio = read_wav(wav_path)
+        if audio.size == 0:
+            return ""
+        chunks = (
+            [audio] if self._segmenter is None else self._segmenter.segments(audio, SAMPLE_RATE)
+        )
+        return " ".join(filter(None, (self._transcribe(c) for c in chunks)))
+
+    def close(self) -> None:
+        if self._server.poll() is None:
+            os.killpg(self._server.pid, signal.SIGTERM)
+            try:
+                self._server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(self._server.pid, signal.SIGKILL)
+                self._server.wait()
+        self._log.close()
+
+    def __del__(self) -> None:
+        if hasattr(self, "_server"):
+            self.close()

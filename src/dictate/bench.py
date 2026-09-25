@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dictate import engines
 from dictate.engines import Engine
 
 SAMPLE_FORMAT = (16000, 1, 2)
@@ -87,14 +88,17 @@ def run(profile: str, factory: Callable[[], Engine], clips: list[Clip]) -> Resul
         result.error = f"load: {exc}"
         return result
     result.load_seconds = time.perf_counter() - t0
-    for clip in clips:
-        t0 = time.perf_counter()
-        try:
-            result.outputs[clip.wav.name] = engine.transcribe(clip.wav)
-        except Exception:
-            result.outputs[clip.wav.name] = None
-            result.errors[clip.wav.name] = traceback.format_exc(limit=1).strip()
-        result.seconds[clip.wav.name] = time.perf_counter() - t0
+    try:
+        for clip in clips:
+            t0 = time.perf_counter()
+            try:
+                result.outputs[clip.wav.name] = engine.transcribe(clip.wav)
+            except Exception:
+                result.outputs[clip.wav.name] = None
+                result.errors[clip.wav.name] = traceback.format_exc(limit=1).strip()
+            result.seconds[clip.wav.name] = time.perf_counter() - t0
+    finally:
+        engines.close(engine)
     return result
 
 
