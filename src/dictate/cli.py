@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import wave
 from importlib.util import find_spec
 from pathlib import Path
@@ -45,6 +46,9 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     t1 = time.perf_counter()
     try:
         text = engine.transcribe(args.file)
+    except urllib.error.URLError as exc:
+        print(f"dictate: engine request failed: {exc}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, wave.Error) as exc:
         print(f"dictate: {args.file}: {exc}", file=sys.stderr)
         return 1

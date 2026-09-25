@@ -6,9 +6,12 @@ Qwen3-ASR uses as recognition context.
 """
 
 import base64
+import contextlib
 import io
 import json
 import os
+import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -28,6 +31,9 @@ from dictate.engines.audio import SAMPLE_RATE, read_wav
 from dictate.engines.vad import SpeechSegmenter
 
 STARTUP_TIMEOUT = 60.0
+# Without VAD, audio is cut into windows this long; a window's prompt must fit the context.
+WINDOW_SECONDS = 60
+PREFIX = re.compile(r"^\s*language [^<]*<asr_text>")
 
 
 def _cached(repo: str, file: str) -> str:
@@ -61,20 +67,24 @@ class LlamaCppEngine:
         self._hotwords = hotwords.strip()
         self._segmenter = SpeechSegmenter() if vad == "on" else None
         self._port = _free_port()
+        # Any local user can reach a localhost port; the key keeps the server ours.
+        self._key = secrets.token_urlsafe(16)
         self._log = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the server
         server = shlex.join([
             binary, "-m", _cached(model, file), "--mmproj", _cached(model, mmproj),
             "-ngl", "99", "-c", "4096", "-np", "1",
-            "--host", "127.0.0.1", "--port", str(self._port),
+            "--host", "127.0.0.1", "--port", str(self._port), "--api-key", self._key,
         ])  # fmt: skip
         # The engine is built in a loader thread, so PR_SET_PDEATHSIG (which fires when the
         # creating *thread* exits) can't tie the server to us. Instead the server runs under
         # a small bash supervisor that also watches our pid: whichever ends first, it stops
-        # the other. close() kills the supervisor's whole process group.
+        # the other. SIGKILL throughout, because the session blocks SIGTERM and children
+        # inherit that mask; the server has nothing to flush.
         script = (
             f"{server} & srv=$!; tail --pid={os.getpid()} -f /dev/null & watch=$!; "
-            "wait -n; kill $srv $watch 2>/dev/null; wait"
+            "wait -n; kill -KILL $srv $watch 2>/dev/null; wait"
         )
+        self._closed = False
         self._server = subprocess.Popen(
             ["bash", "-c", script],
             stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log,
@@ -117,30 +127,39 @@ class LlamaCppEngine:
         request = urllib.request.Request(
             self._url("/v1/chat/completions"),
             json.dumps(body).encode(),
-            {"Content-Type": "application/json"},
+            {"Content-Type": "application/json", "Authorization": f"Bearer {self._key}"},
         )
-        with urllib.request.urlopen(request, timeout=120) as r:
-            text = json.load(r)["choices"][0]["message"]["content"]
+        try:
+            with urllib.request.urlopen(request, timeout=120) as r:
+                choice = json.load(r)["choices"][0]
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(
+                f"llama-server: {exc} {exc.read().decode(errors='replace')}"
+            ) from None
+        if choice.get("finish_reason") == "length":
+            raise RuntimeError("llama-server hit the output limit; transcript would be truncated")
         # Qwen3-ASR prefixes its detected language: "language English<asr_text>...".
-        return text.split("<asr_text>", 1)[-1].strip()
+        return PREFIX.sub("", choice["message"].get("content") or "").strip()
 
     def transcribe(self, wav_path: Path) -> str:
         audio = read_wav(wav_path)
         if audio.size == 0:
             return ""
-        chunks = (
-            [audio] if self._segmenter is None else self._segmenter.segments(audio, SAMPLE_RATE)
-        )
+        if self._segmenter is None:
+            step = WINDOW_SECONDS * SAMPLE_RATE
+            chunks = (audio[i : i + step] for i in range(0, audio.size, step))
+        else:
+            chunks = self._segmenter.segments(audio, SAMPLE_RATE)
         return " ".join(filter(None, (self._transcribe(c) for c in chunks)))
 
     def close(self) -> None:
-        if self._server.poll() is None:
-            os.killpg(self._server.pid, signal.SIGTERM)
-            try:
-                self._server.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(self._server.pid, signal.SIGKILL)
-                self._server.wait()
+        if self._closed:  # once reaped, the group id could be reused by another process
+            return
+        self._closed = True
+        # Unconditional: the server may outlive its supervisor if bash was killed alone.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self._server.pid, signal.SIGKILL)
+        self._server.wait()
         self._log.close()
 
     def __del__(self) -> None:
