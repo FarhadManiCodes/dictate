@@ -182,7 +182,8 @@ class _Loader(threading.Thread):
 def _wait_for_signal(recorder: Recorder, max_seconds: float) -> int | None:
     """Return the signal that ended recording, or None on timeout or recorder death."""
     # Polls sigpending rather than sigtimedwait, which macOS lacks. The signals are blocked,
-    # so sigwait on a pending one returns at once.
+    # so sigwait on a pending one returns at once. macOS's sigpending sees only this thread,
+    # so no thread may exist before the mask is set: every thread must block these signals.
     deadline = time.monotonic() + max_seconds
     while time.monotonic() < deadline:
         if pending := signal.sigpending() & SESSION_SIGNALS:
