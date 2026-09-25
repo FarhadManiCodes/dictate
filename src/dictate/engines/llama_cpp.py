@@ -69,11 +69,12 @@ class LlamaCppEngine:
         self._port = _free_port()
         # Any local user can reach a localhost port; the key keeps the server ours.
         self._key = secrets.token_urlsafe(16)
+        model_path, mmproj_path = _cached(model, file), _cached(model, mmproj)
         self._log = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the server
         server = shlex.join([
-            binary, "-m", _cached(model, file), "--mmproj", _cached(model, mmproj),
+            binary, "-m", model_path, "--mmproj", mmproj_path,
             "-ngl", "99", "-c", "4096", "-np", "1",
-            "--host", "127.0.0.1", "--port", str(self._port), "--api-key", self._key,
+            "--host", "127.0.0.1", "--port", str(self._port),
         ])  # fmt: skip
         # The engine is built in a loader thread, so PR_SET_PDEATHSIG (which fires when the
         # creating *thread* exits) can't tie the server to us. Instead the server runs under
@@ -89,6 +90,8 @@ class LlamaCppEngine:
             ["bash", "-c", script],
             stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log,
             start_new_session=True,
+            # Via the environment, not argv: /proc/<pid>/cmdline is readable by all users.
+            env={**os.environ, "LLAMA_API_KEY": self._key},
         )  # fmt: skip
         try:
             self._wait_ready()
@@ -104,12 +107,15 @@ class LlamaCppEngine:
         while time.monotonic() < deadline:
             if self._server.poll() is not None:
                 self._log.seek(0)
-                tail = self._log.read().decode(errors="replace").strip().splitlines()[-3:]
+                lines = self._log.read().decode(errors="replace").strip().splitlines()
+                tail = [line for line in lines if not line.startswith("bash:")][-3:]
                 raise RuntimeError("llama-server exited: " + " | ".join(tail))
             try:
                 with urllib.request.urlopen(self._url("/health"), timeout=1) as r:
                     if r.status == 200:
                         return
+            except urllib.error.HTTPError as exc:  # 503 while the model loads
+                exc.close()
             except (urllib.error.URLError, ConnectionError, TimeoutError):
                 pass
             time.sleep(0.1)
@@ -133,9 +139,10 @@ class LlamaCppEngine:
             with urllib.request.urlopen(request, timeout=120) as r:
                 choice = json.load(r)["choices"][0]
         except urllib.error.HTTPError as exc:
-            raise RuntimeError(
-                f"llama-server: {exc} {exc.read().decode(errors='replace')}"
-            ) from None
+            detail = exc.read().decode(errors="replace")
+            raise RuntimeError(f"llama-server: {exc} {detail}") from None
+        except OSError as exc:  # connection reset, timeout: the server, not the input
+            raise RuntimeError(f"llama-server request failed: {exc}") from None
         if choice.get("finish_reason") == "length":
             raise RuntimeError("llama-server hit the output limit; transcript would be truncated")
         # Qwen3-ASR prefixes its detected language: "language English<asr_text>...".
