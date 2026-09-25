@@ -25,11 +25,18 @@ def _hf_qwen3(**options) -> Engine:
     return Qwen3AsrEngine(**options)
 
 
+def _transcribe_cpp(**options) -> Engine:
+    from dictate.engines.transcribe_cpp import TranscribeCppEngine
+
+    return TranscribeCppEngine(**options)
+
+
 # Factories import lazily so the CLI starts without loading onnxruntime or torch.
 ENGINES: dict[str, Callable[..., Engine]] = {
     "onnx-asr": _onnx_asr,
     "hf-ctc": _hf_ctc,
     "hf-qwen3": _hf_qwen3,
+    "transcribe-cpp": _transcribe_cpp,
 }
 
 # Profile keys each engine accepts, so config typos fail at load rather than mid-dictation.
@@ -37,8 +44,13 @@ ENGINE_OPTIONS: dict[str, set[str]] = {
     "onnx-asr": {"model", "quantization"},
     "hf-ctc": {"model", "vad"},
     "hf-qwen3": {"model", "language", "vad"},
+    "transcribe-cpp": {"model", "file", "backend", "vad"},
 }
-REQUIRED_OPTIONS: dict[str, set[str]] = {"hf-ctc": {"model"}, "hf-qwen3": {"model"}}
+REQUIRED_OPTIONS: dict[str, set[str]] = {
+    "hf-ctc": {"model"},
+    "hf-qwen3": {"model"},
+    "transcribe-cpp": {"model", "file"},
+}
 
 
 def load(engine: str, **options) -> Engine:

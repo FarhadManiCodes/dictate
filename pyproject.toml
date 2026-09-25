@@ -12,7 +12,13 @@ dictate = "dictate.cli:main"
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
 # Model comparison only; the installed tool stays onnx-asr-only.
-bench = ["jiwer>=4", "transformers>=5.16", "torch>=2.8", "torchaudio>=2.8"]
+bench = [
+    "jiwer>=4",
+    "transformers>=5.16",
+    "torch>=2.8",
+    "torchaudio>=2.8",
+    "transcribe-cpp>=0.2.4",
+]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }

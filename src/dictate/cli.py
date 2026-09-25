@@ -17,7 +17,13 @@ def load_config(profile: str | None = None) -> config.Config:
         return cfg
     if profile not in cfg.profiles:
         raise config.ConfigError(f"unknown profile {profile!r}; choose from {sorted(cfg.profiles)}")
-    if cfg.profiles[profile]["engine"].startswith("hf-") and not find_spec("transformers"):
+    needs = {
+        "hf-ctc": "transformers",
+        "hf-qwen3": "transformers",
+        "transcribe-cpp": "transcribe_cpp",
+    }
+    module = needs.get(cfg.profiles[profile]["engine"])
+    if module and not find_spec(module):
         raise config.ConfigError(f"profile {profile!r} needs `uv sync --group bench`")
     return cfg
 
