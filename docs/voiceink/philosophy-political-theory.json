@@ -1,0 +1,327 @@
+{
+  "format": "voiceink.dictionary",
+  "schemaVersion": 1,
+  "exportedAt": "2026-09-25T00:00:00Z",
+  "appVersion": null,
+  "vocabulary": [
+    {
+      "term": "digipolitical"
+    },
+    {
+      "term": "onto-relational"
+    },
+    {
+      "term": "onto-relationality"
+    },
+    {
+      "term": "relationality"
+    },
+    {
+      "term": "co-existentiality"
+    },
+    {
+      "term": "co-becoming"
+    },
+    {
+      "term": "co-constitutive"
+    },
+    {
+      "term": "post-anthropocentrism"
+    },
+    {
+      "term": "post-anthropocentric"
+    },
+    {
+      "term": "posthumanism"
+    },
+    {
+      "term": "post-humanism"
+    },
+    {
+      "term": "post-phenomenology"
+    },
+    {
+      "term": "post-phenomenological"
+    },
+    {
+      "term": "datafication"
+    },
+    {
+      "term": "algorithmification"
+    },
+    {
+      "term": "technopolitics"
+    },
+    {
+      "term": "Ubuntu"
+    },
+    {
+      "term": "communitarianism"
+    },
+    {
+      "term": "digital-human"
+    },
+    {
+      "term": "digital-double"
+    },
+    {
+      "term": "Homo cyber"
+    },
+    {
+      "term": "eidetic"
+    },
+    {
+      "term": "telos"
+    },
+    {
+      "term": "condicio per quam"
+    },
+    {
+      "term": "surveillance capitalism"
+    },
+    {
+      "term": "platform capitalism"
+    },
+    {
+      "term": "4IR"
+    },
+    {
+      "term": "ICTs"
+    },
+    {
+      "term": "spatio-temporal"
+    },
+    {
+      "term": "socio-political"
+    },
+    {
+      "term": "epistemology"
+    },
+    {
+      "term": "epistemic"
+    },
+    {
+      "term": "epistemological"
+    },
+    {
+      "term": "ontology"
+    },
+    {
+      "term": "ontological"
+    },
+    {
+      "term": "metaphysics"
+    },
+    {
+      "term": "phenomenology"
+    },
+    {
+      "term": "phenomenological"
+    },
+    {
+      "term": "hermeneutics"
+    },
+    {
+      "term": "hermeneutic"
+    },
+    {
+      "term": "teleology"
+    },
+    {
+      "term": "teleological"
+    },
+    {
+      "term": "deontology"
+    },
+    {
+      "term": "deontological"
+    },
+    {
+      "term": "normativity"
+    },
+    {
+      "term": "axiology"
+    },
+    {
+      "term": "dialectic"
+    },
+    {
+      "term": "dialectical"
+    },
+    {
+      "term": "praxis"
+    },
+    {
+      "term": "episteme"
+    },
+    {
+      "term": "ethos"
+    },
+    {
+      "term": "intersubjectivity"
+    },
+    {
+      "term": "personhood"
+    },
+    {
+      "term": "subjectivity"
+    },
+    {
+      "term": "alterity"
+    },
+    {
+      "term": "immanence"
+    },
+    {
+      "term": "transcendence"
+    },
+    {
+      "term": "a priori"
+    },
+    {
+      "term": "a posteriori"
+    },
+    {
+      "term": "Dasein"
+    },
+    {
+      "term": "Weltanschauung"
+    },
+    {
+      "term": "Lebenswelt"
+    },
+    {
+      "term": "eudaimonia"
+    },
+    {
+      "term": "phronesis"
+    },
+    {
+      "term": "aporia"
+    },
+    {
+      "term": "polis"
+    },
+    {
+      "term": "demos"
+    },
+    {
+      "term": "sovereignty"
+    },
+    {
+      "term": "biopolitics"
+    },
+    {
+      "term": "biopower"
+    },
+    {
+      "term": "necropolitics"
+    },
+    {
+      "term": "governmentality"
+    },
+    {
+      "term": "hegemony"
+    },
+    {
+      "term": "subaltern"
+    },
+    {
+      "term": "agonism"
+    },
+    {
+      "term": "agonistic"
+    },
+    {
+      "term": "deliberative democracy"
+    },
+    {
+      "term": "communitarian"
+    },
+    {
+      "term": "republicanism"
+    },
+    {
+      "term": "liberalism"
+    },
+    {
+      "term": "raison d'état"
+    },
+    {
+      "term": "decolonial"
+    },
+    {
+      "term": "decoloniality"
+    },
+    {
+      "term": "postcolonial"
+    },
+    {
+      "term": "coloniality"
+    },
+    {
+      "term": "Eurocentrism"
+    },
+    {
+      "term": "epistemicide"
+    }
+  ],
+  "replacements": [
+    {
+      "sources": [
+        "digi political",
+        "digi-political"
+      ],
+      "replacement": "digipolitical"
+    },
+    {
+      "sources": [
+        "onto relational"
+      ],
+      "replacement": "onto-relational"
+    },
+    {
+      "sources": [
+        "onto relationality"
+      ],
+      "replacement": "onto-relationality"
+    },
+    {
+      "sources": [
+        "post anthropocentrism"
+      ],
+      "replacement": "post-anthropocentrism"
+    },
+    {
+      "sources": [
+        "post anthropocentric"
+      ],
+      "replacement": "post-anthropocentric"
+    },
+    {
+      "sources": [
+        "co becoming"
+      ],
+      "replacement": "co-becoming"
+    },
+    {
+      "sources": [
+        "co existentiality"
+      ],
+      "replacement": "co-existentiality"
+    },
+    {
+      "sources": [
+        "post phenomenology"
+      ],
+      "replacement": "post-phenomenology"
+    },
+    {
+      "sources": [
+        "algorithmic fication",
+        "algorithm ification"
+      ],
+      "replacement": "algorithmification"
+    }
+  ]
+}
