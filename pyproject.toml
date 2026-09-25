@@ -17,9 +17,11 @@ dictate = "dictate.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
-# Model comparison only (torch-based engines and WER scoring); not needed for dictation.
-bench = [
-    "jiwer>=4",
+# Model comparison (WER scoring); the default engines need nothing more.
+bench = ["jiwer>=4"]
+# The torch-based hf-ctc/hf-qwen3 engines used in the first CPU benchmark.
+bench-hf = [
+    { include-group = "bench" },
     "transformers>=5.16",
     "torch>=2.8",
     "torchaudio>=2.8",

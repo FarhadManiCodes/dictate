@@ -69,6 +69,9 @@ dependencies = [
 [package.dev-dependencies]
 bench = [
     { name = "jiwer" },
+]
+bench-hf = [
+    { name = "jiwer" },
     { name = "torch", version = "2.14.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
     { name = "torchaudio", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
@@ -89,7 +92,8 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-bench = [
+bench = [{ name = "jiwer", specifier = ">=4" }]
+bench-hf = [
     { name = "jiwer", specifier = ">=4" },
     { name = "torch", specifier = ">=2.8", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchaudio", specifier = ">=2.8", index = "https://download.pytorch.org/whl/cpu" },

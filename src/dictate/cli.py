@@ -24,7 +24,7 @@ def load_config(profile: str | None = None) -> config.Config:
     engine = cfg.profiles[profile]["engine"]
     module = {"hf-ctc": "transformers", "hf-qwen3": "transformers"}.get(engine)
     if module and not find_spec(module):
-        raise config.ConfigError(f"profile {profile!r} needs `uv sync --group bench`")
+        raise config.ConfigError(f"profile {profile!r} needs `uv sync --group bench-hf`")
     # Checked here so toggle refuses before recording rather than failing at stop.
     if engine == "llama-cpp" and not shutil.which("llama-server"):
         raise config.ConfigError(
