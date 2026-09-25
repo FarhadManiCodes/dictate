@@ -18,7 +18,7 @@ SAMPLE_FORMAT = (16000, 1, 2)
 APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
 # Dropped from both sides: whether a transcript keeps fillers is style, not accuracy.
 FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm", "hm", "hmm", "mm", "mhm"}
-RESULTS_VERSION = 2
+RESULTS_VERSION = 3
 REQUIRED_KEYS = {
     "profile",
     "error",
