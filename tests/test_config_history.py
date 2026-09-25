@@ -9,21 +9,23 @@ def test_missing_config_gives_defaults(tmp_path):
     cfg = config.load(tmp_path / "none.toml")
     assert cfg.max_seconds == 600
     assert cfg.keep_audio is True
-    assert cfg.profiles["en"]["model"] == "nemo-parakeet-tdt-0.6b-v2"
+    assert cfg.profiles["en"]["engine"] == "llama-cpp"
+    assert cfg.profiles["en"]["model"] == "ggml-org/Qwen3-ASR-0.6B-GGUF"
+    assert cfg.hotwords == [] and cfg.replacements == {}
 
 
 def test_config_overrides_and_merges_profiles(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text(
         'max_seconds = 30\nkeep_audio = false\nhistory_dir = "~/h"\n'
-        '[profiles.en]\nquantization = "none"\n'
+        '[profiles.parakeet-cpu]\nquantization = "none"\n'
         '[profiles.fa]\nengine = "hf-ctc"\nmodel = "omni"\n'
     )
     cfg = config.load(path)
     assert cfg.max_seconds == 30
     assert cfg.keep_audio is False
     assert not str(cfg.history_dir).startswith("~")
-    assert cfg.profiles["en"] == {
+    assert cfg.profiles["parakeet-cpu"] == {
         "engine": "onnx-asr",
         "model": "nemo-parakeet-tdt-0.6b-v2",
         "quantization": "none",
@@ -155,3 +157,31 @@ def test_every_engine_has_a_module_and_options():
     from dictate import engines
 
     assert set(engines.ENGINES) == set(engines.ENGINE_MODULES) == set(engines.ENGINE_OPTIONS)
+
+
+def test_hotwords_and_replacements(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('hotwords = ["papis", " niche "]\n[replacements]\n"Papis ask" = "papis-ask"\n')
+    cfg = config.load(path)
+    assert cfg.hotwords == ["papis", "niche"]
+    assert cfg.replacements == {"Papis ask": "papis-ask"}
+
+
+@pytest.mark.parametrize("body", ['hotwords = "papis"', "hotwords = [1]", "replacements = [1]"])
+def test_bad_hotwords_or_replacements(tmp_path, body):
+    path = tmp_path / "config.toml"
+    path.write_text(body)
+    with pytest.raises(config.ConfigError):
+        config.load(path)
+
+
+def test_hotwords_reach_only_engines_that_take_them(monkeypatch):
+    from dictate import cli, engines
+
+    seen = {}
+    monkeypatch.setattr(engines, "load", lambda engine, **options: seen.update({engine: options}))
+    cfg = config.Config(hotwords=["papis", "niche"])
+    cli.load_engine(cfg, "en")
+    cli.load_engine(cfg, "parakeet")
+    assert seen["llama-cpp"]["hotwords"] == "papis, niche"
+    assert "hotwords" not in seen["transcribe-cpp"]

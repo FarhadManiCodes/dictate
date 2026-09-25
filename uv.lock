@@ -61,6 +61,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "onnx-asr", extra = ["cpu", "hub"] },
+    { name = "transcribe-cpp" },
 ]
 
 [package.dev-dependencies]
@@ -70,7 +71,6 @@ bench = [
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
     { name = "torchaudio", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torchaudio", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-    { name = "transcribe-cpp" },
     { name = "transformers" },
 ]
 dev = [
@@ -79,14 +79,16 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "onnx-asr", extras = ["cpu", "hub"], specifier = ">=0.12" }]
+requires-dist = [
+    { name = "onnx-asr", extras = ["cpu", "hub"], specifier = ">=0.12" },
+    { name = "transcribe-cpp", specifier = ">=0.2.4" },
+]
 
 [package.metadata.requires-dev]
 bench = [
     { name = "jiwer", specifier = ">=4" },
     { name = "torch", specifier = ">=2.8", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchaudio", specifier = ">=2.8", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "transcribe-cpp", specifier = ">=0.2.4" },
     { name = "transformers", specifier = ">=5.16" },
 ]
 dev = [

@@ -6,15 +6,21 @@ from pathlib import Path
 
 from dictate.engines import ENGINE_OPTIONS, REQUIRED_OPTIONS
 
-PARAKEET_V2 = {"engine": "onnx-asr", "model": "nemo-parakeet-tdt-0.6b-v2", "quantization": "int8"}
-
-# "en" is the default; the rest are the benchmark shortlist (hf-* need the bench group).
+# Chosen by benchmark on the user's voice (dictation_app_strategy.md): Qwen3-ASR 0.6B on the
+# GPU via llama.cpp, which also takes hotwords. The others are fallbacks.
 DEFAULT_PROFILES = {
-    "en": PARAKEET_V2,
-    "parakeet-v2": PARAKEET_V2,
-    "parakeet-v3": {**PARAKEET_V2, "model": "nemo-parakeet-tdt-0.6b-v3"},
-    "granite-ctc": {"engine": "hf-ctc", "model": "ibm-granite/granite-speech-5.0-470m-turboctc"},
-    "qwen3-asr": {"engine": "hf-qwen3", "model": "Qwen/Qwen3-ASR-0.6B-hf"},
+    "en": {
+        "engine": "llama-cpp",
+        "model": "ggml-org/Qwen3-ASR-0.6B-GGUF",
+        "file": "Qwen3-ASR-0.6B-Q8_0.gguf",
+        "mmproj": "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+    },
+    "parakeet": {
+        "engine": "transcribe-cpp",
+        "model": "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+        "file": "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+    },
+    "parakeet-cpu": {"engine": "onnx-asr", "model": "nemo-parakeet-tdt-0.6b-v2"},
 }
 
 
@@ -34,6 +40,10 @@ class Config:
         default_factory=lambda: _xdg("XDG_DATA_HOME", ".local/share") / "dictate"
     )
     profiles: dict[str, dict] = field(default_factory=lambda: copy.deepcopy(DEFAULT_PROFILES))
+    # Recognition context for engines that accept it (llama-cpp), e.g. tool names.
+    hotwords: list[str] = field(default_factory=list)
+    # Exact fixes applied to every transcript, e.g. {"Papis ask": "papis-ask"}.
+    replacements: dict[str, str] = field(default_factory=dict)
 
 
 class ConfigError(ValueError):
@@ -56,7 +66,8 @@ def load(path: Path | None = None) -> Config:
 
 def _parse(data: dict) -> Config:
     cfg = Config()
-    unknown = set(data) - {"max_seconds", "keep_audio", "history_dir", "profiles"}
+    known = {"max_seconds", "keep_audio", "history_dir", "profiles", "hotwords", "replacements"}
+    unknown = set(data) - known
     if unknown:
         raise ConfigError(f"unknown keys {sorted(unknown)}")
 
@@ -75,6 +86,17 @@ def _parse(data: dict) -> Config:
         cfg.history_dir = Path(data["history_dir"]).expanduser()
         if not cfg.history_dir.is_absolute():
             raise ConfigError("history_dir must be an absolute path")
+
+    if "hotwords" in data:
+        words = data["hotwords"]
+        if not (isinstance(words, list) and all(isinstance(w, str) for w in words)):
+            raise ConfigError("hotwords must be a list of strings")
+        cfg.hotwords = [w.strip() for w in words if w.strip()]
+    if "replacements" in data:
+        table = data["replacements"]
+        if not (isinstance(table, dict) and all(isinstance(v, str) for v in table.values())):
+            raise ConfigError("replacements must be a table of strings")
+        cfg.replacements = {k: v for k, v in table.items() if k.strip()}
 
     profiles = data.get("profiles", {})
     if not isinstance(profiles, dict):

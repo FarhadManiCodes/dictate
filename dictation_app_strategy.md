@@ -43,6 +43,22 @@ Criteria, in priority order:
 
 The history log (text + audio) doubles as the future fine-tuning dataset.
 
+## Decision (2026-09-25)
+
+Default: **Qwen3-ASR 0.6B (Q8_0 GGUF) on the Radeon 780M via llama.cpp**, with hotwords as context and a replacement list. Fallback: Parakeet TDT v3 via transcribe.cpp (`--profile parakeet`), and Parakeet v2 on the CPU (`--profile parakeet-cpu`).
+
+GPU benchmark on the user's 13 clips (8.7 min; references corrected by the user, drafted by Qwen3, so a small bias toward it remains):
+
+| Model (≤1.5B, GPU) | WER | Inserted words | Hallucinated on no-speech | Time per 60 s | RAM + GPU memory |
+|---|---|---|---|---|---|
+| Qwen3-ASR 0.6B | 3.8% | 3 | 0/3 | 1.8 s | ~1.4 GB (transcribe.cpp), ~2.2 GB (llama.cpp) |
+| MOSS 0.9B | 4.9% | 9 | 0/3 | 4.9 s | |
+| Parakeet TDT v3 | 5.5% | 13 | 0/3 | 0.9 s | ~0.95 GB |
+| Granite TurboCTC | 8.3% | 9 | 0/3 | 1.2 s | |
+| Nemotron streaming | 10.1% | 3 | 0/3 | 0.8 s | |
+
+Hotwords (Qwen3 only) fixed the vocabulary no model got unaided ("papis", "niche"). The shared Silero VAD gate is what prevents hallucination on silence for every model; without it Qwen3 looped for 13,000 tokens on background noise. llama-server starts per dictation (~1 s with the model cached) and holds nothing between dictations.
+
 ## Language: Python
 
 - The inference work runs in onnxruntime (C++) whatever the language, so Python adds almost no overhead on the hot path.

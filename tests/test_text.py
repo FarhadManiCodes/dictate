@@ -1,0 +1,26 @@
+import pytest
+
+from dictate.text import apply_replacements
+
+RULES = {"Papis ask": "papis-ask", "papis": "papis", "puppies": "papis"}
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Use Papis ask and Papis.", "Use papis-ask and papis."),
+        ("in the puppies library", "in the papis library"),
+        ("hotpuppies stay", "hotpuppies stay"),
+        ("nothing to do", "nothing to do"),
+    ],
+)
+def test_apply_replacements(text, expected):
+    assert apply_replacements(text, RULES) == expected
+
+
+def test_no_rules_is_identity():
+    assert apply_replacements("Same text.", {}) == "Same text."
+
+
+def test_one_pass_does_not_chain_rules():
+    assert apply_replacements("a b", {"a": "b", "b": "c"}) == "b c"

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from dictate import config, engines, history, session
 from dictate.desktop import notify
+from dictate.text import apply_replacements
 
 
 def load_config(profile: str | None = None) -> config.Config:
@@ -32,7 +33,10 @@ def load_config(profile: str | None = None) -> config.Config:
 
 def load_engine(cfg: config.Config, profile: str) -> engines.Engine:
     options = dict(cfg.profiles[profile])
-    return engines.load(options.pop("engine"), **options)
+    engine = options.pop("engine")
+    if cfg.hotwords and "hotwords" in engines.ENGINE_OPTIONS[engine]:
+        options.setdefault("hotwords", ", ".join(cfg.hotwords))
+    return engines.load(engine, **options)
 
 
 def paths() -> session.Paths:
@@ -45,7 +49,7 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     engine = load_engine(cfg, args.profile)
     t1 = time.perf_counter()
     try:
-        text = engine.transcribe(args.file)
+        text = apply_replacements(engine.transcribe(args.file), cfg.replacements)
     except (urllib.error.URLError, RuntimeError) as exc:
         print(f"dictate: transcription failed: {exc}", file=sys.stderr)
         return 1
@@ -104,7 +108,11 @@ def cmd_session(args: argparse.Namespace) -> int:
         history.save(cfg.history_dir, text, wav if keep else None, args.profile, error=error)
 
     result = session.run_session(
-        paths(), lambda: load_engine(cfg, args.profile), cfg.max_seconds, save=save
+        paths(),
+        lambda: load_engine(cfg, args.profile),
+        cfg.max_seconds,
+        save=save,
+        postprocess=lambda text: apply_replacements(text, cfg.replacements),
     )
     print(result, flush=True)
     return 1 if result == "failed" else 0

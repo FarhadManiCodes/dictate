@@ -199,6 +199,7 @@ def run_session(
     recorder_factory: Callable[[Path], Recorder] = Recorder,
     copy: Callable[[str], None] = copy_to_clipboard,
     save: Callable[[str, Path, str | None], None] = lambda text, wav, error: None,
+    postprocess: Callable[[str], str] = lambda text: text,
 ) -> str:
     """Run one recording session and return how it ended."""
     pid = os.getpid()
@@ -241,7 +242,7 @@ def run_session(
         try:
             if loader.engine is None:
                 raise RuntimeError(f"model: {loader.error}")
-            text = loader.engine.transcribe(wav)
+            text = postprocess(loader.engine.transcribe(wav))
         except Exception as exc:
             # Keep the audio so the dictation can be re-transcribed later.
             error = str(exc) or type(exc).__name__
