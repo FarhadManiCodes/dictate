@@ -192,12 +192,12 @@ Done. A few clicks are left (once only):
       Dictate:           export PATH="$HOME/.local/bin:$PATH"; exec dictate toggle
       Cancel Dictation:  export PATH="$HOME/.local/bin:$PATH"; exec dictate cancel
  3. In Shortcuts, open each one, click (i) > "Add Keyboard Shortcut":
-      Dictate: Option-Command-D     Cancel Dictation: Option-Command-.
+      Dictate: Control-Option-D    Cancel Dictation: Control-Option-.
  4. System Settings > Notifications: allow notifications for the app that just showed
     "Dictation is installed" (probably Script Editor), so you see "Recording…" and "Copied".
- 5. Press Option-Command-D: macOS asks for the Microphone. Click Allow, then try again.
+ 5. Press Control-Option-D: macOS asks for the Microphone. Click Allow, then try again.
 
-Use: Option-Command-D, speak, Option-Command-D again, then Command-V to paste.
+Use: Control-Option-D, speak, Control-Option-D again, then Command-V to paste.
 EOF
     echo "Every dictation (text and audio) is kept in $SHARE, one folder per day;"
     echo "run 'dictate history' in Terminal to list the latest."
