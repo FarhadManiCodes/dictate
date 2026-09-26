@@ -48,4 +48,4 @@ jobs:
       # A re-run updates in place.
       - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --no-shortcuts
       - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --uninstall
-      - run: test ! -e ~/.local/bin/dictate && test ! -e ~/.local/bin/llama-server
+      - run: test ! -e ~/.local/bin/dictate && test ! -e ~/.local/bin/llama-server && test ! -e ~/.local/share/dictate-app

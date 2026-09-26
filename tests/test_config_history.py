@@ -219,3 +219,10 @@ def test_profile_hotwords_are_length_checked_too(tmp_path):
     path.write_text(f'[profiles.en]\nhotwords = "{"x" * 5000}"\n')
     with pytest.raises(config.ConfigError, match="too long"):
         config.load(path)
+
+
+def test_the_default_model_is_pinned_but_another_model_is_not(tmp_path):
+    assert config.load(tmp_path / "none.toml").profiles["en"]["revision"]
+    path = tmp_path / "config.toml"
+    path.write_text('[profiles.en]\nmodel = "ggml-org/Qwen3-ASR-1.7B-GGUF"\n')
+    assert "revision" not in config.load(path).profiles["en"]

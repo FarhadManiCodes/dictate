@@ -34,7 +34,11 @@ def notify(
     """
     try:
         cmd = _notify_command(title, body, urgency, timeout_ms, tag)
-        subprocess.run(cmd, check=False, timeout=2)
+        if sys.platform == "darwin":
+            # osascript is slow to start and can't replace notifications anyway: don't wait.
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        else:
+            subprocess.run(cmd, check=False, timeout=2)
     except (OSError, subprocess.TimeoutExpired):
         print(f"{title}: {body}", file=sys.stderr)
 

@@ -88,9 +88,7 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
 
 def cmd_toggle(args: argparse.Namespace) -> int:
     # Stopping a running session must never depend on the config being valid.
-    if session.status(paths()) is None:
-        load_config(args.profile)
-    result = session.toggle(paths(), args.profile)
+    result = session.toggle(paths(), args.profile, before_start=lambda: load_config(args.profile))
     print(result)
     return 1 if result == "failed" else 0
 

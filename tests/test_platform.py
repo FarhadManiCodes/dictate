@@ -16,6 +16,7 @@ def runs(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(desktop.subprocess, "run", fake_run)
+    monkeypatch.setattr(desktop.subprocess, "Popen", fake_run)
     return calls
 
 

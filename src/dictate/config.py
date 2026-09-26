@@ -14,6 +14,7 @@ DEFAULT_PROFILES = {
         "model": "ggml-org/Qwen3-ASR-0.6B-GGUF",
         "file": "Qwen3-ASR-0.6B-Q8_0.gguf",
         "mmproj": "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+        "revision": "928ab958557df9aa2ef1c93e0e83c7ad0933fae2",
     },
 }
 
@@ -113,6 +114,9 @@ def _parse(data: dict) -> Config:
         # Switching engine starts from scratch: the old engine's options wouldn't apply.
         if "engine" in profile and profile["engine"] != base.get("engine"):
             base = {}
+        # A pinned revision belongs to its model: another model starts unpinned.
+        if "model" in profile and profile["model"] != base.get("model"):
+            base = {k: v for k, v in base.items() if k != "revision"}
         merged = {**base, **profile}
         _check_profile(name, merged)
         cfg.profiles[name] = merged
