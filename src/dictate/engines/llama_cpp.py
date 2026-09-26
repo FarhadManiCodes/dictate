@@ -57,6 +57,21 @@ def _wav_bytes(audio: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+def supervised(command: str, parent: int) -> str:
+    """A bash script that runs `command` and stops it when `parent` exits, or itself ends.
+
+    The engine is built in a loader thread, so PR_SET_PDEATHSIG (which fires when the
+    creating *thread* exits) can't tie the server to us. SIGKILL, because the session
+    blocks SIGTERM and children inherit that mask; the server has nothing to flush.
+    Polling, since macOS has bash 3.2 (no `wait -n`) and a BSD tail (no --pid).
+    """
+    return (
+        f"{command} & child=$!; "
+        f"while kill -0 {parent} && kill -0 $child; do sleep 0.5; done 2>/dev/null; "
+        "kill -KILL $child 2>/dev/null; wait"
+    )
+
+
 class LlamaCppEngine:
     def __init__(self, model: str, file: str, mmproj: str, hotwords: str = "", vad: str = "on"):
         if vad not in ("on", "off"):
@@ -76,18 +91,9 @@ class LlamaCppEngine:
             "-ngl", "99", "-c", "4096", "-np", "1",
             "--host", "127.0.0.1", "--port", str(self._port),
         ])  # fmt: skip
-        # The engine is built in a loader thread, so PR_SET_PDEATHSIG (which fires when the
-        # creating *thread* exits) can't tie the server to us. Instead the server runs under
-        # a small bash supervisor that also watches our pid: whichever ends first, it stops
-        # the other. SIGKILL throughout, because the session blocks SIGTERM and children
-        # inherit that mask; the server has nothing to flush.
-        script = (
-            f"{server} & srv=$!; tail --pid={os.getpid()} -f /dev/null & watch=$!; "
-            "wait -n; kill -KILL $srv $watch 2>/dev/null; wait"
-        )
         self._closed = False
         self._server = subprocess.Popen(
-            ["bash", "-c", script],
+            ["bash", "-c", supervised(server, os.getpid())],
             stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log,
             start_new_session=True,
             # Via the environment, not argv: /proc/<pid>/cmdline is readable by all users.

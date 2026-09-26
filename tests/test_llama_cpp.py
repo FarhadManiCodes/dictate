@@ -1,5 +1,8 @@
 import io
 import json
+import os
+import subprocess
+import time
 
 import numpy as np
 import pytest
@@ -56,3 +59,38 @@ def test_output_limit_is_an_error_not_a_truncation(monkeypatch):
     engine, _ = engine_answering(monkeypatch, "language English<asr_text>cut", "length")
     with pytest.raises(RuntimeError, match="output limit"):
         engine._transcribe(np.zeros(16000, dtype=np.float32))
+
+
+def _gone(pid, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def start_supervised(parent_pid):
+    # sh prints its pid, then becomes sleep: that pid is the supervised child.
+    command = "sh -c 'echo $$; exec sleep 30'"
+    sup = subprocess.Popen(
+        ["bash", "-c", llama_cpp.supervised(command, parent_pid)], stdout=subprocess.PIPE, text=True
+    )
+    return sup, int(sup.stdout.readline())
+
+
+def test_supervisor_kills_the_server_when_the_parent_exits():
+    parent = subprocess.Popen(["sleep", "30"])
+    sup, child = start_supervised(parent.pid)
+    parent.kill()
+    parent.wait()
+    assert sup.wait(timeout=5) == 0
+    assert _gone(child)
+
+
+def test_supervisor_exits_when_the_server_dies():
+    sup, child = start_supervised(os.getpid())
+    os.kill(child, 9)
+    assert sup.wait(timeout=5) is not None
