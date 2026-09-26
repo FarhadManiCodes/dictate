@@ -42,7 +42,7 @@ def notify(
 def copy_to_clipboard(text: str) -> None:
     if sys.platform == "darwin":
         # pbcopy decodes stdin by the locale, which is unset when launched from Shortcuts.
-        env = {**os.environ, "LANG": "en_US.UTF-8"}
-        subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=5, env=env)
+        env = {**os.environ, "LC_ALL": "en_US.UTF-8"}
+        subprocess.run(["pbcopy"], input=text, encoding="utf-8", check=True, timeout=5, env=env)
     else:
         subprocess.run(["wl-copy"], input=text, text=True, check=True, timeout=5)

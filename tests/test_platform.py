@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,11 +50,34 @@ def test_mac_clipboard_forces_utf8(monkeypatch, runs):
     cmd, kwargs = runs[0]
     assert cmd == ["pbcopy"]
     assert kwargs["input"] == "naïve…"
-    assert kwargs["env"]["LANG"] == "en_US.UTF-8"
+    assert kwargs["env"]["LC_ALL"] == "en_US.UTF-8"
+    assert kwargs["encoding"] == "utf-8"
+
+
+def test_runtime_dir_uses_xdg(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    assert session.runtime_dir() == tmp_path / "dictate"
+
+
+def test_runtime_dir_on_mac_ignores_tmpdir(monkeypatch, tmp_path):
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    account = SimpleNamespace(pw_dir=str(tmp_path))
+    monkeypatch.setattr(session.pwd, "getpwuid", lambda uid: account)
+    assert session.runtime_dir() == tmp_path / "Library/Caches/dictate"
+
+
+def test_runtime_dir_owned_by_someone_else_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    real_uid = session.os.getuid()
+    monkeypatch.setattr(session.os, "getuid", lambda: real_uid + 1)
+    with pytest.raises(session.ConfigError, match="another user"):
+        session.runtime_dir()
 
 
 def test_runtime_dir_without_xdg_is_per_user(monkeypatch, tmp_path):
     monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(session.tempfile, "gettempdir", lambda: str(tmp_path))
     path = session.runtime_dir()
     assert path == tmp_path / f"dictate-{session.os.getuid()}"

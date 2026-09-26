@@ -6,6 +6,7 @@ records while the engine loads in a thread, then transcribes on stop and copies 
 
 import fcntl
 import os
+import pwd
 import shutil
 import signal
 import subprocess
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dictate import engines
+from dictate.config import ConfigError
 from dictate.desktop import copy_to_clipboard, notify
 from dictate.recorder import Recorder, RecordingError
 
@@ -32,14 +34,17 @@ POLL_SECONDS = 0.05
 
 def runtime_dir() -> Path:
     xdg = os.environ.get("XDG_RUNTIME_DIR")
-    # Without it (macOS), the temp dir: per-user $TMPDIR there, /tmp on Linux.
     if xdg:
         path = Path(xdg) / "dictate"
+    elif sys.platform == "darwin":
+        # Not $TMPDIR, which a Shortcuts-launched toggle and a Terminal cancel could see
+        # differently. From the account, not $HOME, for the same reason.
+        path = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches/dictate"
     else:
         path = Path(tempfile.gettempdir()) / f"dictate-{os.getuid()}"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.stat().st_uid != os.getuid():  # /tmp is shared: someone else may have made it
-        raise RuntimeError(f"{path} belongs to another user")
+        raise ConfigError(f"{path} belongs to another user")
     return path
 
 
