@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -30,9 +31,15 @@ POLL_SECONDS = 0.05
 
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/dictate-{os.getuid()}"
-    path = Path(base) / "dictate"
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    # Without it (macOS), the temp dir: per-user $TMPDIR there, /tmp on Linux.
+    if xdg:
+        path = Path(xdg) / "dictate"
+    else:
+        path = Path(tempfile.gettempdir()) / f"dictate-{os.getuid()}"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.stat().st_uid != os.getuid():  # /tmp is shared: someone else may have made it
+        raise RuntimeError(f"{path} belongs to another user")
     return path
 
 

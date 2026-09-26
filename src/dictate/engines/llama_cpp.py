@@ -83,7 +83,7 @@ class LlamaCppEngine:
             raise ValueError(f"vad must be 'on' or 'off', not {vad!r}")
         binary = shutil.which("llama-server")
         if binary is None:
-            raise RuntimeError("llama-server not found; install llama-cpp and ggml-vulkan")
+            raise RuntimeError("llama-server not found on PATH")
         self._hotwords = hotwords.strip()
         self._segmenter = SpeechSegmenter() if vad == "on" else None
         self._port = _free_port()
