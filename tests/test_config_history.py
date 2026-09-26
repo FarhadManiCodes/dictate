@@ -205,6 +205,7 @@ def test_missing_llama_server_fails_before_recording(monkeypatch, tmp_path):
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cli, "find_spec", lambda name: True)  # as if the bench group were there
     (tmp_path / "dictate").mkdir()
     (tmp_path / "dictate" / "config.toml").write_text(
         '[profiles.cpu]\nengine = "onnx-asr"\nmodel = "nemo-parakeet-tdt-0.6b-v2"\n'
@@ -231,3 +232,16 @@ def test_the_default_model_is_pinned_but_another_model_is_not(tmp_path):
     profile = config.load(path).profiles["en"]
     assert "sha256" not in profile
     assert {"revision", "mmproj_sha256"} <= set(profile)
+
+
+def test_bench_engines_without_their_group_say_how_to_get_it(monkeypatch, tmp_path):
+    from dictate import cli
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(cli, "find_spec", lambda name: None)
+    (tmp_path / "dictate").mkdir()
+    (tmp_path / "dictate" / "config.toml").write_text(
+        '[profiles.cpu]\nengine = "onnx-asr"\nmodel = "nemo-parakeet-tdt-0.6b-v2"\n'
+    )
+    with pytest.raises(config.ConfigError, match="--group bench"):
+        cli.load_config("cpu")

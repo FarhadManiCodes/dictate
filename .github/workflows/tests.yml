@@ -49,7 +49,9 @@ jobs:
       - run: |
           packages=$(ls ~/.local/share/uv/tools/dictate/lib/python*/site-packages | grep dist-info)
           echo "$packages"
-          ! echo "$packages" | grep -iE '^(transcribe|jiwer|torch|transformers|onnx_asr|huggingface)'
+          if echo "$packages" | grep -iE '^(transcribe|jiwer|torch|transformers|onnx_asr|huggingface)'; then
+            echo "bench-only packages reached the install"; exit 1
+          fi
           du -sh ~/.local/share/dictate-app ~/.local/share/uv/tools/dictate \
             ~/.local/share/uv/python ~/.cache/uv ~/.cache/huggingface 2>/dev/null || true
       # A re-run updates in place.

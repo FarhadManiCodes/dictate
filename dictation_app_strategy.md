@@ -121,7 +121,7 @@ cancel:  dictate cancel ──▶ SIGUSR2 → stop recording, discard, notify "C
 Key decisions:
 - **The model loads while you speak.** No RAM is held when idle, and the load latency is hidden behind talking time.
 - **Recording uses `pw-record`**: `--rate 16000 --channels 1 --format s16` to a WAV in `$XDG_RUNTIME_DIR/dictate/`. There's no Python audio dependency (no PortAudio), and it's the same PipeWire stack the machine already uses.
-- **VAD always on** (`onnx_asr.load_vad("silero")` + `.with_vad()`), splitting only at pauses of 1.5 s or more, with 60 s segments at most. Every segment gets its own casing and final period, so the library default (split at 100 ms) broke sentences apart. Parakeet handled 112 s in one call, but capping segments bounds memory for long rambles. VAD also trims silence.
+- **VAD always on** (Silero; since 2026-09-26 run directly on onnxruntime in `engines/vad.py`, ported from onnx-asr with identical segments; onnx-asr is now bench-only), splitting only at pauses of 1.5 s or more, with 60 s segments at most. Every segment gets its own casing and final period, so the library default (split at 100 ms) broke sentences apart. Parakeet handled 112 s in one call, but capping segments bounds memory for long rambles. VAD also trims silence.
 - **Concurrency**: `toggle` takes an `fcntl.flock` on `$XDG_RUNTIME_DIR/dictate/lock` so a double-tap can't start two sessions. A stale pidfile (the pid is dead or isn't `dictate`) gets cleaned up and treated as "no session".
 - **Safety**: `max_seconds` (default 600) auto-stops and transcribes. Every failure goes to `notify(..., urgency="critical")` because a keybinding has no terminal to show errors.
 - **Notifications** reuse the `capture-ocr` pattern (`~/dotfiles/bash/capture-ocr`, `notify()`): best-effort, never raises, `x-canonical-private-synchronous` hint so each state replaces the previous popup. Note: `mic-notify` will also show "Microphone active/released". Live with it for v1 and decide after real use.
@@ -146,7 +146,7 @@ quantization = "int8"
 ## Project layout (`~/projects/audio_text`, git init)
 
 ```
-pyproject.toml            # name "dictate", script dictate = "dictate.cli:main"; deps: onnx-asr[cpu,hub]
+pyproject.toml            # name "dictate", script dictate = "dictate.cli:main"; deps: numpy + onnxruntime (2026-09-26; onnx-asr and huggingface_hub were dropped)
 src/dictate/
   cli.py                  # toggle | cancel | status | history [-n] | transcribe FILE | _session (hidden)
   session.py              # session lifecycle: pidfile, signals, orchestration
