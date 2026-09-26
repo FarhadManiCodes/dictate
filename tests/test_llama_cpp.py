@@ -1,6 +1,8 @@
+import contextlib
 import io
 import json
 import os
+import signal
 import subprocess
 import time
 
@@ -72,25 +74,42 @@ def _gone(pid, timeout=5.0):
     return False
 
 
-def start_supervised(parent_pid):
-    # sh prints its pid, then becomes sleep: that pid is the supervised child.
-    command = "sh -c 'echo $$; exec sleep 30'"
-    sup = subprocess.Popen(
-        ["bash", "-c", llama_cpp.supervised(command, parent_pid)], stdout=subprocess.PIPE, text=True
-    )
-    return sup, int(sup.stdout.readline())
+@pytest.fixture
+def supervise():
+    """Start the supervisor over a stand-in server; returns (supervisor, server pid)."""
+    started = []
+
+    def start(parent_pid):
+        # sh prints its pid, then becomes sleep: that pid is the supervised server.
+        command = "sh -c 'echo $$; exec sleep 30'"
+        sup = subprocess.Popen(
+            [llama_cpp.BASH, "-c", llama_cpp.supervised(command, parent_pid)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        server = int(sup.stdout.readline())
+        started.append((sup, server))
+        return sup, server
+
+    yield start
+    for sup, server in started:
+        sup.kill()
+        sup.wait()
+        sup.stdout.close()
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(server, signal.SIGKILL)
 
 
-def test_supervisor_kills_the_server_when_the_parent_exits():
+def test_supervisor_kills_the_server_when_the_parent_exits(supervise):
     parent = subprocess.Popen(["sleep", "30"])
-    sup, child = start_supervised(parent.pid)
+    sup, server = supervise(parent.pid)
     parent.kill()
     parent.wait()
-    assert sup.wait(timeout=5) == 0
-    assert _gone(child)
+    assert sup.wait(timeout=5) == 128 + signal.SIGKILL
+    assert _gone(server)
 
 
-def test_supervisor_exits_when_the_server_dies():
-    sup, child = start_supervised(os.getpid())
-    os.kill(child, 9)
-    assert sup.wait(timeout=5) is not None
+def test_supervisor_exits_with_the_server_status(supervise):
+    sup, server = supervise(os.getpid())
+    os.kill(server, signal.SIGSEGV)
+    assert sup.wait(timeout=5) == 128 + signal.SIGSEGV

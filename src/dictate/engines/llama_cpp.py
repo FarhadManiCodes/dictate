@@ -57,6 +57,10 @@ def _wav_bytes(audio: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+# The system bash (3.2 on macOS), not whichever comes first on PATH.
+BASH = "/bin/bash"
+
+
 def supervised(command: str, parent: int) -> str:
     """A bash script that runs `command` and stops it when `parent` exits, or itself ends.
 
@@ -64,11 +68,12 @@ def supervised(command: str, parent: int) -> str:
     creating *thread* exits) can't tie the server to us. SIGKILL, because the session
     blocks SIGTERM and children inherit that mask; the server has nothing to flush.
     Polling, since macOS has bash 3.2 (no `wait -n`) and a BSD tail (no --pid).
+    Exits with the command's status (128 + signal if it was killed).
     """
     return (
         f"{command} & child=$!; "
         f"while kill -0 {parent} && kill -0 $child; do sleep 0.5; done 2>/dev/null; "
-        "kill -KILL $child 2>/dev/null; wait"
+        "kill -KILL $child 2>/dev/null; wait $child"
     )
 
 
@@ -93,7 +98,7 @@ class LlamaCppEngine:
         ])  # fmt: skip
         self._closed = False
         self._server = subprocess.Popen(
-            ["bash", "-c", supervised(server, os.getpid())],
+            [BASH, "-c", supervised(server, os.getpid())],
             stdin=subprocess.DEVNULL, stdout=self._log, stderr=self._log,
             start_new_session=True,
             # Via the environment, not argv: /proc/<pid>/cmdline is readable by all users.
@@ -115,7 +120,9 @@ class LlamaCppEngine:
                 self._log.seek(0)
                 lines = self._log.read().decode(errors="replace").strip().splitlines()
                 tail = [line for line in lines if not line.startswith("bash:")][-3:]
-                raise RuntimeError("llama-server exited: " + " | ".join(tail))
+                code = self._server.returncode
+                how = f"killed by signal {code - 128}" if code > 128 else f"status {code}"
+                raise RuntimeError(f"llama-server exited ({how}): " + " | ".join(tail))
             try:
                 with urllib.request.urlopen(self._url("/health"), timeout=1) as r:
                     if r.status == 200:
