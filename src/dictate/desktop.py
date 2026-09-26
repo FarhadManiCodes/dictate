@@ -21,6 +21,20 @@ def _notify_command(title: str, body: str, urgency: str, timeout_ms: int | None,
     return [*cmd, title, body]
 
 
+_last_mac_notification: subprocess.Popen | None = None
+
+
+def _notify_in_background(cmd: list[str]) -> None:
+    # osascript is slow to start, so don't wait for it; but let the previous one finish
+    # first, or a late "Transcribing…" could land after "Copied".
+    global _last_mac_notification
+    if _last_mac_notification is not None:
+        _last_mac_notification.wait(timeout=2)
+    _last_mac_notification = subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL
+    )
+
+
 def notify(
     title: str,
     body: str = "",
@@ -35,8 +49,7 @@ def notify(
     try:
         cmd = _notify_command(title, body, urgency, timeout_ms, tag)
         if sys.platform == "darwin":
-            # osascript is slow to start and can't replace notifications anyway: don't wait.
-            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            _notify_in_background(cmd)
         else:
             subprocess.run(cmd, check=False, timeout=2)
     except (OSError, subprocess.TimeoutExpired):

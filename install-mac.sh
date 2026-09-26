@@ -16,9 +16,11 @@ LLAMA_SHA256=d95b9af91fcf519db2c9fba9068ba75d4e858df35c8e6a08bec3e10055bb4fe2
 REPO_DIR=$(cd -P -- "$(dirname "$0")" >/dev/null && pwd)
 BIN=$HOME/.local/bin
 SHARE=${XDG_DATA_HOME:-$HOME/.local/share}/dictate  # her history; never touched here
-APP=$HOME/.local/share/dictate-app  # uv, llama.cpp and the shortcuts: all ours
+APP=${XDG_DATA_HOME:-$HOME/.local/share}/dictate-app  # uv, llama.cpp, shortcuts: all ours
 LLAMA_DIR=$APP/llama.cpp
 UV=$APP/uv/uv
+# Her own uv settings (if any) must not move or change what we install.
+export UV_NO_CONFIG=1 UV_TOOL_BIN_DIR=$BIN
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/dictate/config.toml
 WRAPPER_MARK="# written by dictate's install-mac.sh"
 

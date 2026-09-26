@@ -17,6 +17,7 @@ def runs(monkeypatch):
 
     monkeypatch.setattr(desktop.subprocess, "run", fake_run)
     monkeypatch.setattr(desktop.subprocess, "Popen", fake_run)
+    monkeypatch.setattr(desktop, "_last_mac_notification", None)
     return calls
 
 
@@ -26,6 +27,25 @@ def test_mac_notification_passes_text_as_arguments(monkeypatch, runs):
     cmd = runs[0][0]
     assert cmd[0] == "osascript"
     assert cmd[-2:] == ['Say "hi"', "body"]
+
+
+def test_mac_notifications_keep_their_order(monkeypatch):
+    events = []
+
+    class Osascript:
+        def __init__(self, cmd, **kwargs):
+            self.title = cmd[-2]
+            events.append(f"start {self.title}")
+
+        def wait(self, timeout):
+            events.append(f"wait {self.title}")
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(desktop.subprocess, "Popen", Osascript)
+    monkeypatch.setattr(desktop, "_last_mac_notification", None)
+    desktop.notify("Transcribing…")
+    desktop.notify("Copied")
+    assert events == ["start Transcribing…", "wait Transcribing…", "start Copied"]
 
 
 def test_linux_notification_is_unchanged(monkeypatch, runs):
