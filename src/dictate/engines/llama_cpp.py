@@ -25,8 +25,8 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from huggingface_hub import hf_hub_download, try_to_load_from_cache
 
+from dictate.engines import hub
 from dictate.engines.audio import SAMPLE_RATE, read_wav
 from dictate.engines.vad import SpeechSegmenter
 
@@ -34,11 +34,6 @@ STARTUP_TIMEOUT = 60.0
 # Without VAD, audio is cut into windows this long; a window's prompt must fit the context.
 WINDOW_SECONDS = 60
 PREFIX = re.compile(r"^\s*language [^<]*<asr_text>")
-
-
-def _cached(repo: str, file: str, revision: str | None = None) -> str:
-    path = try_to_load_from_cache(repo, file, revision=revision)
-    return path if isinstance(path, str) else hf_hub_download(repo, file, revision=revision)
 
 
 def _free_port() -> int:
@@ -97,7 +92,10 @@ class LlamaCppEngine:
         self._port = _free_port()
         # Any local user can reach a localhost port; the key keeps the server ours.
         self._key = secrets.token_urlsafe(16)
-        model_path, mmproj_path = _cached(model, file, revision), _cached(model, mmproj, revision)
+        model_path, mmproj_path = (
+            hub.fetch(model, file, revision),
+            hub.fetch(model, mmproj, revision),
+        )
         self._log = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the server
         server = shlex.join([
             binary, "-m", model_path, "--mmproj", mmproj_path,

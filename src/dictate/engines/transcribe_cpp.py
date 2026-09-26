@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 import transcribe_cpp
-from huggingface_hub import hf_hub_download, try_to_load_from_cache
 
+from dictate.engines import hub
 from dictate.engines.audio import SAMPLE_RATE, read_wav
 from dictate.engines.vad import SpeechSegmenter
 
@@ -34,10 +34,7 @@ class TranscribeCppEngine:
         if not transcribe_cpp.backend_available(backend):
             devices = ", ".join(d.kind for d in transcribe_cpp.backends())
             raise ValueError(f"backend {backend!r} is not available here (found: {devices})")
-        # A cached file needs no network round trip (and works offline).
-        path = try_to_load_from_cache(model, file)
-        if not isinstance(path, str):
-            path = hf_hub_download(model, file)
+        path = hub.fetch(model, file)
         _last_error.clear()
         try:
             self._model = transcribe_cpp.Model(path, backend=backend)
