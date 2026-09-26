@@ -79,6 +79,8 @@ class LlamaCppEngine:
         file: str,
         mmproj: str,
         revision: str | None = None,
+        sha256: str | None = None,
+        mmproj_sha256: str | None = None,
         hotwords: str = "",
         vad: str = "on",
     ):
@@ -93,8 +95,8 @@ class LlamaCppEngine:
         # Any local user can reach a localhost port; the key keeps the server ours.
         self._key = secrets.token_urlsafe(16)
         model_path, mmproj_path = (
-            hub.fetch(model, file, revision),
-            hub.fetch(model, mmproj, revision),
+            hub.fetch(model, file, revision, sha256),
+            hub.fetch(model, mmproj, revision, mmproj_sha256),
         )
         self._log = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the server
         server = shlex.join([

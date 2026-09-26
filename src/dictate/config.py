@@ -14,11 +14,19 @@ DEFAULT_PROFILES = {
         "model": "ggml-org/Qwen3-ASR-0.6B-GGUF",
         "file": "Qwen3-ASR-0.6B-Q8_0.gguf",
         "mmproj": "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf",
+        # The tested files, byte for byte.
         "revision": "928ab958557df9aa2ef1c93e0e83c7ad0933fae2",
+        "sha256": "bca259818b50ca7c4c05e9bdb35a5dc04fa039653a6d6f3f0f331f96f6aa1971",
+        "mmproj_sha256": "41a342b5e4c514e968cb756de6cd1b7be39eff43c44c57a2ef5fc6522e36603d",
     },
 }
 
 
+PINNED_BY = {
+    "model": {"revision", "sha256", "mmproj_sha256"},
+    "file": {"sha256"},
+    "mmproj": {"mmproj_sha256"},
+}
 HOTWORDS_MAX_CHARS = 4000
 
 
@@ -114,9 +122,10 @@ def _parse(data: dict) -> Config:
         # Switching engine starts from scratch: the old engine's options wouldn't apply.
         if "engine" in profile and profile["engine"] != base.get("engine"):
             base = {}
-        # A pinned revision belongs to its model: another model starts unpinned.
-        if "model" in profile and profile["model"] != base.get("model"):
-            base = {k: v for k, v in base.items() if k != "revision"}
+        # Pins belong to what they pin: another model or file starts unpinned.
+        for key, pins in PINNED_BY.items():
+            if key in profile and profile[key] != base.get(key):
+                base = {k: v for k, v in base.items() if k not in pins}
         merged = {**base, **profile}
         _check_profile(name, merged)
         cfg.profiles[name] = merged

@@ -225,4 +225,9 @@ def test_the_default_model_is_pinned_but_another_model_is_not(tmp_path):
     assert config.load(tmp_path / "none.toml").profiles["en"]["revision"]
     path = tmp_path / "config.toml"
     path.write_text('[profiles.en]\nmodel = "ggml-org/Qwen3-ASR-1.7B-GGUF"\n')
-    assert "revision" not in config.load(path).profiles["en"]
+    profile = config.load(path).profiles["en"]
+    assert not {"revision", "sha256", "mmproj_sha256"} & set(profile)
+    path.write_text('[profiles.en]\nfile = "Qwen3-ASR-0.6B-Q4_K_M.gguf"\n')
+    profile = config.load(path).profiles["en"]
+    assert "sha256" not in profile
+    assert {"revision", "mmproj_sha256"} <= set(profile)
