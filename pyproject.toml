@@ -17,7 +17,7 @@ dependencies = [
 dictate = "dictate.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "sounddevice>=0.5"]
+dev = ["pytest>=8", "ruff>=0.6"]
 # Model comparison: WER scoring and the transcribe.cpp engine (Parakeet, MOSS, ... on the GPU).
 bench = ["jiwer>=4", "transcribe-cpp>=0.2.4"]
 # The torch-based hf-ctc/hf-qwen3 engines used in the first CPU benchmark.

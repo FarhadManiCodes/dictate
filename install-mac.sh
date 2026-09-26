@@ -86,7 +86,8 @@ install_dictate() {
     # --reinstall-package: the version number doesn't change between updates.
     "$UV" export --directory "$REPO_DIR" --frozen --no-dev --no-hashes --no-emit-project \
         --quiet -o "$TMP/constraints.txt"
-    "$UV" tool install --force --reinstall-package dictate --managed-python --python 3.14 \
+    # With ~/.local/bin on PATH, so uv doesn't warn that it isn't.
+    PATH="$BIN:$PATH" "$UV" tool install --force --reinstall-package dictate --managed-python --python 3.14 \
         --compile-bytecode -c "$TMP/constraints.txt" "$REPO_DIR"
     "$UV" tool update-shell >/dev/null 2>&1 || true  # puts ~/.local/bin on PATH for Terminal
     if [ ! -f "$CONFIG" ]; then
@@ -216,6 +217,7 @@ uninstall() {
     echo "  the two shortcuts, in the Shortcuts app"
     echo "  the speech model (~1 GB): ~/.cache/huggingface/hub/models--ggml-org--Qwen3-ASR-0.6B-GGUF"
     echo "  uv ($BIN/uv, $BIN/uvx) and its Python (~/.local/share/uv/python)"
+    echo "  the line adding ~/.local/bin to PATH in your shell profile (e.g. ~/.zshenv)"
 }
 
 main() {

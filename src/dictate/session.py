@@ -27,7 +27,8 @@ from dictate.recorder import Recorder, RecordingError
 STOP = signal.SIGUSR1
 CANCEL = signal.SIGUSR2
 SESSION_SIGNALS = {STOP, CANCEL, signal.SIGTERM, signal.SIGINT}
-STARTUP_TIMEOUT = 5.0
+# The Mac session first waits for the microphone, and a first launch is scanned by macOS.
+STARTUP_TIMEOUT = 10.0 if sys.platform == "darwin" else 5.0
 HAS_PROC = Path("/proc/self").exists()  # Linux; elsewhere ps
 POLL_SECONDS = 0.05
 
@@ -238,7 +239,7 @@ def run_session(
     tag = f"dictate-{pid}"
     wav = paths.wav(pid)
     _remove_orphan_recordings(paths)
-    # Children inherit the signal mask, so pw-record must start before signals are blocked
+    # Children inherit the signal mask, so the recorder must start before signals are blocked
     # (it stops on SIGINT). Nobody signals us until the pidfile exists.
     recorder = recorder_factory(wav)
     recorder.start()
