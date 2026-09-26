@@ -28,6 +28,7 @@ def load_config(profile: str | None = None) -> config.Config:
         raise config.ConfigError(f"unknown profile {profile!r}; choose from {sorted(cfg.profiles)}")
     engine = cfg.profiles[profile]["engine"]
     module, group = {
+        "onnx-asr": ("onnx_asr", "bench"),
         "hf-ctc": ("transformers", "bench-hf"),
         "hf-qwen3": ("transformers", "bench-hf"),
         "transcribe-cpp": ("transcribe_cpp", "bench"),

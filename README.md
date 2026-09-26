@@ -2,7 +2,8 @@
 
 Toggle-to-talk voice dictation: press a hotkey, speak, press it again, and the transcript is
 on the clipboard. Runs locally: Qwen3-ASR on the GPU via llama.cpp (with hotwords). Other
-engines (onnx-asr, transcribe.cpp) can be added as profiles in the config.
+engines (onnx-asr, transcribe.cpp; `uv sync --group bench`) can be added as profiles for
+comparison with `dictate bench`.
 
 ```sh
 sudo pacman -S llama-cpp ggml-vulkan   # for the default profile
