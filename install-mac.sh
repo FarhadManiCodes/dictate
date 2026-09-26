@@ -65,6 +65,14 @@ install_llama() {
         download "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_BUILD/llama-$LLAMA_BUILD-bin-macos-arm64.tar.gz" \
             "$LLAMA_SHA256" "$TMP/llama.tar.gz"
         tar xzf "$TMP/llama.tar.gz" -C "$TMP"
+        # Only the server and the libraries it loads; the other ~25 tools aren't needed.
+        local file
+        for file in "$TMP/llama-$LLAMA_BUILD"/*; do
+            case ${file##*/} in
+                llama-server | libllama-server-impl* | libllama.* | libllama-common* | libmtmd* | libggml* | LICENSE) ;;
+                *) rm -f "$file" ;;
+            esac
+        done
         mkdir -p "$LLAMA_DIR"
         rm -rf "$dest"
         mv "$TMP/llama-$LLAMA_BUILD" "$dest"
@@ -236,6 +244,8 @@ main() {
     install_llama
     install_dictate
     self_test
+    # The downloaded Python and package archives; the installed copies stay.
+    "$UV" cache clean >/dev/null 2>&1 || true
     if [ "$shortcuts" = 1 ]; then
         install_shortcuts
     fi
