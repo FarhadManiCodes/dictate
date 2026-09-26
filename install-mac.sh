@@ -13,9 +13,9 @@ UV_SHA256=a9a8df1eedeb192f2e47e40e2faabfb387db4b850209118786d42f89dde3e0ba
 LLAMA_BUILD=b11193  # libllama 0.5.0, as tested on Linux
 LLAMA_SHA256=d95b9af91fcf519db2c9fba9068ba75d4e858df35c8e6a08bec3e10055bb4fe2
 
-REPO_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_DIR=$(cd -P -- "$(dirname "$0")" >/dev/null && pwd)
 BIN=$HOME/.local/bin
-SHARE=$HOME/.local/share/dictate
+SHARE=${XDG_DATA_HOME:-$HOME/.local/share}/dictate
 LLAMA_DIR=$SHARE/llama.cpp
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/dictate/config.toml
 WRAPPER_MARK="# written by dictate's install-mac.sh"
@@ -82,8 +82,12 @@ install_llama() {
 
 install_dictate() {
     step "Installing dictate"
+    # The tested versions from uv.lock, on uv's own Python (never a Homebrew or Xcode one).
     # --reinstall-package: the version number doesn't change between updates.
-    "$UV" tool install --force --reinstall-package dictate "$REPO_DIR"
+    "$UV" export --directory "$REPO_DIR" --frozen --no-dev --no-hashes --no-emit-project \
+        --quiet -o "$TMP/constraints.txt"
+    "$UV" tool install --force --reinstall-package dictate --managed-python --python 3.14 \
+        --compile-bytecode -c "$TMP/constraints.txt" "$REPO_DIR"
     "$UV" tool update-shell >/dev/null 2>&1 || true  # puts ~/.local/bin on PATH for Terminal
     if [ ! -f "$CONFIG" ]; then
         mkdir -p "$(dirname "$CONFIG")"
@@ -96,8 +100,9 @@ install_dictate() {
 
 self_test() {
     step "Self-test (the first run downloads the speech model, about 1 GB)"
-    say -o "$TMP/test.aiff" "Testing dictation, one two three."
-    afconvert -f WAVE -d LEI16@16000 -c 1 "$TMP/test.aiff" "$TMP/test.wav"
+    say -o "$TMP/test.aiff" "Testing dictation, one two three." || die "say failed"
+    afconvert -f WAVE -d LEI16@16000 -c 1 "$TMP/test.aiff" "$TMP/test.wav" \
+        || die "afconvert failed"
     local text
     text=$(PATH="$BIN:$PATH" "$BIN/dictate" transcribe "$TMP/test.wav") || die "self-test failed"
     echo "Heard: $text"
@@ -194,6 +199,8 @@ Done. A few clicks are left (once only):
 
 Use: Option-Command-D, speak, Option-Command-D again, then Command-V to paste.
 EOF
+    echo "Every dictation (text and audio) is kept in $SHARE, one folder per day;"
+    echo "run 'dictate history' in Terminal to list the latest."
 }
 
 uninstall() {
@@ -204,8 +211,11 @@ uninstall() {
     if [ -e "$BIN/llama-server" ] && grep -q "$WRAPPER_MARK" "$BIN/llama-server"; then
         rm -f "$BIN/llama-server"
     fi
-    echo "Removed dictate. Kept your history ($SHARE) and config ($CONFIG);"
-    echo "delete the two shortcuts in the Shortcuts app, and uv ($BIN/uv) if nothing else uses it."
+    echo "Removed dictate. Kept your history ($SHARE) and config ($CONFIG)."
+    echo "Also left, to delete by hand if nothing else uses them:"
+    echo "  the two shortcuts, in the Shortcuts app"
+    echo "  the speech model (~1 GB): ~/.cache/huggingface/hub/models--ggml-org--Qwen3-ASR-0.6B-GGUF"
+    echo "  uv ($BIN/uv, $BIN/uvx) and its Python (~/.local/share/uv/python)"
 }
 
 main() {

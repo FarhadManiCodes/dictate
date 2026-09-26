@@ -43,6 +43,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: /bin/bash install-mac.sh --no-shortcuts
-      - run: /bin/bash install-mac.sh --no-shortcuts  # a re-run updates in place
-      - run: /bin/bash install-mac.sh --uninstall
+      # A bare PATH, like a Mac without Homebrew: the runner's own uv and tools are hidden.
+      - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --no-shortcuts
+      # A re-run updates in place.
+      - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --no-shortcuts
+      - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --uninstall
+      - run: test ! -e ~/.local/bin/dictate && test ! -e ~/.local/bin/llama-server
