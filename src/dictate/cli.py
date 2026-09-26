@@ -12,6 +12,7 @@ from pathlib import Path
 
 from dictate import config, engines, history, session
 from dictate.desktop import notify
+from dictate.recorder import Recorder
 from dictate.text import apply_replacements
 
 LLAMA_HINT = (
@@ -131,6 +132,8 @@ def cmd_session(args: argparse.Namespace) -> int:
         paths(),
         lambda: load_engine(cfg, args.profile),
         cfg.max_seconds,
+        # A margin, so the session's own limit ends a recording first.
+        recorder_factory=lambda wav: Recorder(wav, max_seconds=cfg.max_seconds + 5),
         save=save,
         postprocess=lambda text: apply_replacements(text, cfg.replacements),
     )
