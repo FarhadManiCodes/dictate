@@ -28,6 +28,7 @@ def load_config(profile: str | None = None) -> config.Config:
         raise config.ConfigError(f"unknown profile {profile!r}; choose from {sorted(cfg.profiles)}")
     engine = cfg.profiles[profile]["engine"]
     module, group = {
+        "onnx-asr": ("onnx_asr", "bench"),
         "hf-ctc": ("transformers", "bench-hf"),
         "hf-qwen3": ("transformers", "bench-hf"),
         "transcribe-cpp": ("transcribe_cpp", "bench"),
@@ -88,9 +89,7 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
 
 def cmd_toggle(args: argparse.Namespace) -> int:
     # Stopping a running session must never depend on the config being valid.
-    if session.status(paths()) is None:
-        load_config(args.profile)
-    result = session.toggle(paths(), args.profile)
+    result = session.toggle(paths(), args.profile, before_start=lambda: load_config(args.profile))
     print(result)
     return 1 if result == "failed" else 0
 

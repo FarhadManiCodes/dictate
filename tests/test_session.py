@@ -360,3 +360,15 @@ def test_postprocess_applies_and_a_failing_one_keeps_the_text(paths, notes):
         postprocess=lambda t: 1 / 0,
     )
     assert copied == ["RAW TEXT", "raw text"]
+
+
+def test_toggle_checks_before_starting_but_not_before_stopping(paths):
+    def refuse():
+        raise session.ConfigError("broken config")
+
+    with pytest.raises(session.ConfigError):
+        session.toggle(paths, "en", before_start=refuse)
+    proc = spawn_fake_session(paths)
+    assert session.toggle(paths, "en", before_start=refuse) == "stopping"
+    stdout, _ = proc.communicate(timeout=10)
+    assert stdout.strip() == "copied"

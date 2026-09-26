@@ -99,11 +99,17 @@ def _is_session(pid: int) -> bool:
     return "dictate" in cmdline and "_session" in cmdline
 
 
+def _pidfile_pid(paths: Paths) -> int | None:
+    try:
+        return int(paths.pidfile.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def live_pid(paths: Paths) -> int | None:
     """Return the running session's pid, removing the pidfile if its process is gone."""
-    try:
-        pid = int(paths.pidfile.read_text())
-    except (OSError, ValueError):
+    pid = _pidfile_pid(paths)
+    if pid is None:
         return None
     if _is_session(pid):
         return pid
@@ -142,7 +148,7 @@ def _wait_until_ready(paths: Paths, proc: subprocess.Popen) -> bool:
     # press can never kill it with an unhandled SIGUSR1.
     deadline = time.monotonic() + STARTUP_TIMEOUT
     while time.monotonic() < deadline:
-        if live_pid(paths) == proc.pid:
+        if _pidfile_pid(paths) == proc.pid:  # our own child: no need to check its argv
             return True
         if proc.poll() is not None:
             return False
@@ -150,11 +156,13 @@ def _wait_until_ready(paths: Paths, proc: subprocess.Popen) -> bool:
     return False
 
 
-def toggle(paths: Paths, profile: str) -> str:
+def toggle(paths: Paths, profile: str, before_start: Callable[[], object] = lambda: None) -> str:
+    """Stop the running session, or start one after `before_start` (which may raise)."""
     with locked(paths):
         pid = live_pid(paths)
         if pid is not None and _signal(pid, STOP):
             return "stopping"
+        before_start()
         proc = spawn_session(paths, profile)
         if _wait_until_ready(paths, proc):
             return "started"
@@ -214,7 +222,7 @@ def _release(paths: Paths, pid: int) -> bool:
     signalled us did so under the lock, so after taking it the signal is already pending.
     """
     with locked(paths):
-        if live_pid(paths) == pid:
+        if _pidfile_pid(paths) == pid:  # it's our own pid
             paths.pidfile.unlink()
         pending = signal.sigpending()
     for sig in (STOP, CANCEL):

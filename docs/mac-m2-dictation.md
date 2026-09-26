@@ -56,6 +56,7 @@ didn't match the leaderboard. The same method works for her:
    background), as in the recording guide used for `samples/`.
 2. Put them in a separate folder (e.g. `samples-her/`, git-ignored like `samples/`), draft
    references with `dictate bench samples-her --draft-refs parakeet`, and have her correct them.
+   (A `parakeet` profile has to be defined in the config first, and needs `uv sync --group bench`.)
 3. Run `dictate bench samples-her --profile parakeet --profile en` to compare Parakeet and
    Qwen3-ASR on her voice.
 

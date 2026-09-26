@@ -1,4 +1,4 @@
-"""Hugging Face transformers backends, used for model comparison (`uv sync --group bench`).
+"""Hugging Face transformers backends, used for model comparison (`uv sync --group bench-hf`).
 
 Like the onnx-asr engine, they transcribe Silero VAD segments rather than raw audio, so a
 comparison measures the models rather than the presence of a silence filter. `vad = "off"`

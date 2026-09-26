@@ -25,8 +25,8 @@ import wave
 from pathlib import Path
 
 import numpy as np
-from huggingface_hub import hf_hub_download, try_to_load_from_cache
 
+from dictate.engines import hub
 from dictate.engines.audio import SAMPLE_RATE, read_wav
 from dictate.engines.vad import SpeechSegmenter
 
@@ -34,11 +34,6 @@ STARTUP_TIMEOUT = 60.0
 # Without VAD, audio is cut into windows this long; a window's prompt must fit the context.
 WINDOW_SECONDS = 60
 PREFIX = re.compile(r"^\s*language [^<]*<asr_text>")
-
-
-def _cached(repo: str, file: str) -> str:
-    path = try_to_load_from_cache(repo, file)
-    return path if isinstance(path, str) else hf_hub_download(repo, file)
 
 
 def _free_port() -> int:
@@ -78,7 +73,17 @@ def supervised(command: str, parent: int) -> str:
 
 
 class LlamaCppEngine:
-    def __init__(self, model: str, file: str, mmproj: str, hotwords: str = "", vad: str = "on"):
+    def __init__(
+        self,
+        model: str,
+        file: str,
+        mmproj: str,
+        revision: str | None = None,
+        sha256: str | None = None,
+        mmproj_sha256: str | None = None,
+        hotwords: str = "",
+        vad: str = "on",
+    ):
         if vad not in ("on", "off"):
             raise ValueError(f"vad must be 'on' or 'off', not {vad!r}")
         binary = shutil.which("llama-server")
@@ -89,7 +94,10 @@ class LlamaCppEngine:
         self._port = _free_port()
         # Any local user can reach a localhost port; the key keeps the server ours.
         self._key = secrets.token_urlsafe(16)
-        model_path, mmproj_path = _cached(model, file), _cached(model, mmproj)
+        model_path, mmproj_path = (
+            hub.fetch(model, file, revision, sha256),
+            hub.fetch(model, mmproj, revision, mmproj_sha256),
+        )
         self._log = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the server
         server = shlex.join([
             binary, "-m", model_path, "--mmproj", mmproj_path,

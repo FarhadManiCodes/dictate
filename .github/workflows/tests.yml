@@ -45,7 +45,16 @@ jobs:
       - uses: actions/checkout@v7
       # A bare PATH, like a Mac without Homebrew: the runner's own uv and tools are hidden.
       - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --no-shortcuts
+      # Her install holds nothing bench-only, and this is its footprint.
+      - run: |
+          packages=$(ls ~/.local/share/uv/tools/dictate/lib/python*/site-packages | grep dist-info)
+          echo "$packages"
+          if echo "$packages" | grep -iE '^(transcribe|jiwer|torch|transformers|onnx_asr|huggingface)'; then
+            echo "bench-only packages reached the install"; exit 1
+          fi
+          du -sh ~/.local/share/dictate-app ~/.local/share/uv/tools/dictate \
+            ~/.local/share/uv/python ~/.cache/uv ~/.cache/huggingface 2>/dev/null || true
       # A re-run updates in place.
       - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --no-shortcuts
       - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --uninstall
-      - run: test ! -e ~/.local/bin/dictate && test ! -e ~/.local/bin/llama-server
+      - run: test ! -e ~/.local/bin/dictate && test ! -e ~/.local/bin/llama-server && test ! -e ~/.local/share/dictate-app

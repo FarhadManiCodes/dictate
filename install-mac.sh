@@ -15,8 +15,12 @@ LLAMA_SHA256=d95b9af91fcf519db2c9fba9068ba75d4e858df35c8e6a08bec3e10055bb4fe2
 
 REPO_DIR=$(cd -P -- "$(dirname "$0")" >/dev/null && pwd)
 BIN=$HOME/.local/bin
-SHARE=${XDG_DATA_HOME:-$HOME/.local/share}/dictate
-LLAMA_DIR=$SHARE/llama.cpp
+SHARE=${XDG_DATA_HOME:-$HOME/.local/share}/dictate  # her history; never touched here
+APP=${XDG_DATA_HOME:-$HOME/.local/share}/dictate-app  # uv, llama.cpp, shortcuts: all ours
+LLAMA_DIR=$APP/llama.cpp
+UV=$APP/uv/uv
+# Her own uv settings (if any) must not move or change what we install.
+export UV_NO_CONFIG=1 UV_TOOL_BIN_DIR=$BIN
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/dictate/config.toml
 WRAPPER_MARK="# written by dictate's install-mac.sh"
 
@@ -41,19 +45,17 @@ check_mac() {
 }
 
 install_uv() {
-    if command -v uv >/dev/null; then
-        UV=$(command -v uv)
-    elif [ -x "$BIN/uv" ]; then
-        UV=$BIN/uv
-    else
-        step "Installing uv $UV_VERSION"
-        download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz" \
-            "$UV_SHA256" "$TMP/uv.tar.gz"
-        tar xzf "$TMP/uv.tar.gz" -C "$TMP"
-        mkdir -p "$BIN"
-        mv "$TMP/uv-aarch64-apple-darwin/uv" "$TMP/uv-aarch64-apple-darwin/uvx" "$BIN/"
-        UV=$BIN/uv
+    # Our own pinned uv, kept apart, so a uv she may already have can't change anything.
+    if [ -x "$UV" ] && [ "$("$UV" --version | cut -d' ' -f2)" = "$UV_VERSION" ]; then
+        return
     fi
+    step "Installing uv $UV_VERSION"
+    download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz" \
+        "$UV_SHA256" "$TMP/uv.tar.gz"
+    tar xzf "$TMP/uv.tar.gz" -C "$TMP"
+    rm -rf "$APP/uv"
+    mkdir -p "$APP"
+    mv "$TMP/uv-aarch64-apple-darwin" "$APP/uv"
 }
 
 install_llama() {
@@ -63,6 +65,14 @@ install_llama() {
         download "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_BUILD/llama-$LLAMA_BUILD-bin-macos-arm64.tar.gz" \
             "$LLAMA_SHA256" "$TMP/llama.tar.gz"
         tar xzf "$TMP/llama.tar.gz" -C "$TMP"
+        # Only the server and the libraries it loads; the other ~25 tools aren't needed.
+        local file
+        for file in "$TMP/llama-$LLAMA_BUILD"/*; do
+            case ${file##*/} in
+                llama-server | libllama-server-impl* | libllama.* | libllama-common* | libmtmd* | libggml* | LICENSE) ;;
+                *) rm -f "$file" ;;
+            esac
+        done
         mkdir -p "$LLAMA_DIR"
         rm -rf "$dest"
         mv "$TMP/llama-$LLAMA_BUILD" "$dest"
@@ -114,7 +124,7 @@ self_test() {
 }
 
 make_shortcut() {  # name, dictate subcommand
-    local dir=$SHARE/shortcuts
+    local dir=$APP/shortcuts
     local script="export PATH=\"\$HOME/.local/bin:\$PATH\"; exec dictate $2"
     mkdir -p "$dir"
     cat >"$TMP/$1.plist" <<EOF
@@ -205,10 +215,10 @@ EOF
 }
 
 uninstall() {
-    if command -v uv >/dev/null || [ -x "$BIN/uv" ]; then
-        "$(command -v uv || echo "$BIN/uv")" tool uninstall dictate || true
+    if [ -x "$UV" ]; then
+        "$UV" tool uninstall dictate || true
     fi
-    rm -rf "$LLAMA_DIR" "$SHARE/shortcuts"
+    rm -rf "$APP"
     if [ -e "$BIN/llama-server" ] && grep -q "$WRAPPER_MARK" "$BIN/llama-server"; then
         rm -f "$BIN/llama-server"
     fi
@@ -216,7 +226,7 @@ uninstall() {
     echo "Also left, to delete by hand if nothing else uses them:"
     echo "  the two shortcuts, in the Shortcuts app"
     echo "  the speech model (~1 GB): ~/.cache/huggingface/hub/models--ggml-org--Qwen3-ASR-0.6B-GGUF"
-    echo "  uv ($BIN/uv, $BIN/uvx) and its Python (~/.local/share/uv/python)"
+    echo "  uv's Python and cache (~/.local/share/uv, ~/.cache/uv)"
     echo "  the line adding ~/.local/bin to PATH in your shell profile (e.g. ~/.zshenv)"
 }
 
@@ -234,6 +244,8 @@ main() {
     install_llama
     install_dictate
     self_test
+    # The downloaded Python and package archives; the installed copies stay.
+    "$UV" cache clean >/dev/null 2>&1 || true
     if [ "$shortcuts" = 1 ]; then
         install_shortcuts
     fi

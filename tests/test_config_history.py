@@ -205,6 +205,7 @@ def test_missing_llama_server_fails_before_recording(monkeypatch, tmp_path):
 
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cli, "find_spec", lambda name: True)  # as if the bench group were there
     (tmp_path / "dictate").mkdir()
     (tmp_path / "dictate" / "config.toml").write_text(
         '[profiles.cpu]\nengine = "onnx-asr"\nmodel = "nemo-parakeet-tdt-0.6b-v2"\n'
@@ -219,3 +220,28 @@ def test_profile_hotwords_are_length_checked_too(tmp_path):
     path.write_text(f'[profiles.en]\nhotwords = "{"x" * 5000}"\n')
     with pytest.raises(config.ConfigError, match="too long"):
         config.load(path)
+
+
+def test_the_default_model_is_pinned_but_another_model_is_not(tmp_path):
+    assert config.load(tmp_path / "none.toml").profiles["en"]["revision"]
+    path = tmp_path / "config.toml"
+    path.write_text('[profiles.en]\nmodel = "ggml-org/Qwen3-ASR-1.7B-GGUF"\n')
+    profile = config.load(path).profiles["en"]
+    assert not {"revision", "sha256", "mmproj_sha256"} & set(profile)
+    path.write_text('[profiles.en]\nfile = "Qwen3-ASR-0.6B-Q4_K_M.gguf"\n')
+    profile = config.load(path).profiles["en"]
+    assert "sha256" not in profile
+    assert {"revision", "mmproj_sha256"} <= set(profile)
+
+
+def test_bench_engines_without_their_group_say_how_to_get_it(monkeypatch, tmp_path):
+    from dictate import cli
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(cli, "find_spec", lambda name: None)
+    (tmp_path / "dictate").mkdir()
+    (tmp_path / "dictate" / "config.toml").write_text(
+        '[profiles.cpu]\nengine = "onnx-asr"\nmodel = "nemo-parakeet-tdt-0.6b-v2"\n'
+    )
+    with pytest.raises(config.ConfigError, match="--group bench"):
+        cli.load_config("cpu")

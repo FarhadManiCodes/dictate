@@ -139,11 +139,20 @@ def fake_sounddevice(tmp_path, monkeypatch):
     monkeypatch.setattr(recorder.sys, "platform", "darwin")
 
 
+def wait_for_audio(path, seconds, timeout=15.0):
+    """Wait until the recorder has written `seconds` of audio: slow CI startup varies."""
+    needed = 44 + int(seconds * record.SAMPLE_RATE) * 2  # WAV header + 16-bit samples
+    deadline = time.monotonic() + timeout
+    while not (path.exists() and path.stat().st_size >= needed):
+        assert time.monotonic() < deadline, "recorder wrote too little audio"
+        time.sleep(0.02)
+
+
 def test_mac_recorder_process_records_and_stops(tmp_path, fake_sounddevice):
     rec = recorder.Recorder(tmp_path / "a.wav", max_seconds=30)
     rec.start()
     assert rec.alive()
-    time.sleep(0.3)
+    wait_for_audio(tmp_path / "a.wav", 0.3)
     assert frames(rec.stop()) > 0
 
 
@@ -151,7 +160,7 @@ def test_mac_recorder_reports_a_silent_microphone(tmp_path, fake_sounddevice, mo
     monkeypatch.setenv("FAKE_SILENT", "1")
     rec = recorder.Recorder(tmp_path / "a.wav", max_seconds=30)
     rec.start()
-    time.sleep(0.2)
+    wait_for_audio(tmp_path / "a.wav", 2 * record.MIN_SILENT_SECONDS)
     with pytest.raises(recorder.RecordingError, match="Microphone"):
         rec.stop()
 

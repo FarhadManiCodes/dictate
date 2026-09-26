@@ -68,7 +68,16 @@ ENGINE_OPTIONS: dict[str, set[str]] = {
     "hf-ctc": {"model", "vad"},
     "hf-qwen3": {"model", "language", "vad"},
     "transcribe-cpp": {"model", "file", "backend", "vad"},
-    "llama-cpp": {"model", "file", "mmproj", "hotwords", "vad"},
+    "llama-cpp": {
+        "model",
+        "file",
+        "mmproj",
+        "revision",
+        "sha256",
+        "mmproj_sha256",
+        "hotwords",
+        "vad",
+    },
 }
 REQUIRED_OPTIONS: dict[str, set[str]] = {
     "hf-ctc": {"model"},
