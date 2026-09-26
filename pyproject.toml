@@ -9,6 +9,8 @@ dependencies = [
     "onnx-asr[cpu,hub]>=0.12",
     "numpy>=1.26",
     "huggingface-hub>=0.30",
+    # The macOS recorder; its wheels bundle PortAudio.
+    "sounddevice>=0.5; sys_platform == 'darwin'",
 ]
 
 [project.scripts]

@@ -12,7 +12,12 @@ from pathlib import Path
 
 from dictate import config, engines, history, session
 from dictate.desktop import notify
+from dictate.recorder import Recorder
 from dictate.text import apply_replacements
+
+LLAMA_HINT = (
+    "run install-mac.sh" if sys.platform == "darwin" else "Arch: pacman -S llama-cpp ggml-vulkan"
+)
 
 
 def load_config(profile: str | None = None) -> config.Config:
@@ -31,9 +36,7 @@ def load_config(profile: str | None = None) -> config.Config:
         raise config.ConfigError(f"profile {profile!r} needs `uv sync --group {group}`")
     # Checked here so toggle refuses before recording rather than failing at stop.
     if engine == "llama-cpp" and not shutil.which("llama-server"):
-        raise config.ConfigError(
-            f"profile {profile!r} needs llama-server (Arch: pacman -S llama-cpp ggml-vulkan)"
-        )
+        raise config.ConfigError(f"profile {profile!r} needs llama-server ({LLAMA_HINT})")
     return cfg
 
 
@@ -129,6 +132,8 @@ def cmd_session(args: argparse.Namespace) -> int:
         paths(),
         lambda: load_engine(cfg, args.profile),
         cfg.max_seconds,
+        # A margin, so the session's own limit ends a recording first.
+        recorder_factory=lambda wav: Recorder(wav, max_seconds=cfg.max_seconds + 5),
         save=save,
         postprocess=lambda text: apply_replacements(text, cfg.replacements),
     )

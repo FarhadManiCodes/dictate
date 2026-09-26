@@ -20,6 +20,7 @@ jobs:
       - run: uv sync --group bench
       - run: uv run ruff check
       - run: uv run ruff format --check
+      - run: shellcheck install-mac.sh
       - run: uv run pytest -q
 
   # macOS minutes count 10x against the private-repo allowance, so this job runs only
@@ -33,3 +34,18 @@ jobs:
       - uses: astral-sh/setup-uv@v10.2.0
       - run: uv sync --group bench
       - run: uv run pytest -q
+
+  # The real Mac install, run by hand (Actions tab -> tests -> Run workflow): downloads
+  # uv, llama.cpp and the model, then transcribes speech made with `say`.
+  mac-install:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # A bare PATH, like a Mac without Homebrew: the runner's own uv and tools are hidden.
+      - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --no-shortcuts
+      # A re-run updates in place.
+      - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --no-shortcuts
+      - run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash install-mac.sh --uninstall
+      - run: test ! -e ~/.local/bin/dictate && test ! -e ~/.local/bin/llama-server

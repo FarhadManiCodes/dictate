@@ -3,6 +3,9 @@
 Research from 2026-09-25, for setting up local dictation on an Apple Silicon M2. Prices and
 some claims come from third-party or competitor blogs; those are marked *unverified*.
 
+> **Update (2026-09-26):** we went with porting `dictate` itself: see `install-mac.sh` and
+> the README. The research below is kept for reference.
+
 ## Recommendation
 
 **Install [VoiceInk](https://github.com/beingpax/VoiceInk), choose the Parakeet v2 model, and

@@ -6,10 +6,12 @@ records while the engine loads in a thread, then transcribes on stop and copies 
 
 import fcntl
 import os
+import pwd
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -18,21 +20,32 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dictate import engines
+from dictate.config import ConfigError
 from dictate.desktop import copy_to_clipboard, notify
 from dictate.recorder import Recorder, RecordingError
 
 STOP = signal.SIGUSR1
 CANCEL = signal.SIGUSR2
 SESSION_SIGNALS = {STOP, CANCEL, signal.SIGTERM, signal.SIGINT}
-STARTUP_TIMEOUT = 5.0
+# The Mac session first waits for the microphone, and a first launch is scanned by macOS.
+STARTUP_TIMEOUT = 10.0 if sys.platform == "darwin" else 5.0
 HAS_PROC = Path("/proc/self").exists()  # Linux; elsewhere ps
 POLL_SECONDS = 0.05
 
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/dictate-{os.getuid()}"
-    path = Path(base) / "dictate"
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg:
+        path = Path(xdg) / "dictate"
+    elif sys.platform == "darwin":
+        # Not $TMPDIR, which a Shortcuts-launched toggle and a Terminal cancel could see
+        # differently. From the account, not $HOME, for the same reason.
+        path = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches/dictate"
+    else:
+        path = Path(tempfile.gettempdir()) / f"dictate-{os.getuid()}"
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.stat().st_uid != os.getuid():  # /tmp is shared: someone else may have made it
+        raise ConfigError(f"{path} belongs to another user")
     return path
 
 
@@ -226,7 +239,7 @@ def run_session(
     tag = f"dictate-{pid}"
     wav = paths.wav(pid)
     _remove_orphan_recordings(paths)
-    # Children inherit the signal mask, so pw-record must start before signals are blocked
+    # Children inherit the signal mask, so the recorder must start before signals are blocked
     # (it stops on SIGINT). Nobody signals us until the pidfile exists.
     recorder = recorder_factory(wav)
     recorder.start()
