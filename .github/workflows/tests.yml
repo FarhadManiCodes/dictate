@@ -37,11 +37,12 @@ jobs:
       - run: uv sync --group bench
       - run: uv run pytest -q
 
-  # The real Mac install, for every release tag (v*) and by hand (Actions tab -> tests ->
-  # Run workflow): downloads uv, llama.cpp and the model, then transcribes speech made
-  # with `say`.
+  # The real Mac install, like the macos job (main, release tags, by hand): downloads uv,
+  # llama.cpp and the model, then transcribes speech made with `say`.
   mac-install:
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+      || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
