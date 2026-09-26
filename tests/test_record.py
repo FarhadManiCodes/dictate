@@ -61,30 +61,38 @@ def run_in_thread(wav, stop_after, **stream_args):
 
     result = {}
     thread = threading.Thread(
-        target=lambda: result.update(heard=record.record(wav, 60, os.getppid(), open_stream))
+        target=lambda: result.update(silent=record.record(wav, 60, os.getppid(), open_stream))
     )
     thread.start()
+    deadline = time.monotonic() + 5
+    while not streams and time.monotonic() < deadline:
+        time.sleep(0.01)
     time.sleep(stop_after)
     record._stop(signal.SIGINT, None)
     thread.join(timeout=5)
     assert not thread.is_alive(), "recording did not stop"
-    return result["heard"], streams[0]
+    return result["silent"], streams[0]
 
 
 def test_stop_writes_everything_delivered(tmp_path):
-    heard, stream = run_in_thread(tmp_path / "a.wav", 0.2, blocks=5)
-    assert heard
+    silent, stream = run_in_thread(tmp_path / "a.wav", 0.2, blocks=5)
+    assert not silent
     assert frames(tmp_path / "a.wav") == 5 * record.BLOCK
 
 
 def test_all_zero_audio_is_reported(tmp_path):
-    heard, _ = run_in_thread(tmp_path / "a.wav", 0.2, block=bytes(len(SOUND)), blocks=3)
-    assert not heard
+    silent, _ = run_in_thread(tmp_path / "a.wav", 0.3, block=bytes(len(SOUND)), blocks=6)
+    assert silent
+
+
+def test_a_quick_double_press_is_not_called_silent(tmp_path):
+    silent, _ = run_in_thread(tmp_path / "a.wav", 0.1, block=bytes(len(SOUND)), blocks=2)
+    assert not silent
 
 
 def test_a_stalled_device_still_stops(tmp_path):
-    heard, _ = run_in_thread(tmp_path / "a.wav", 0.2, stall=True)
-    assert not heard
+    silent, _ = run_in_thread(tmp_path / "a.wav", 0.2, stall=True)
+    assert not silent
     assert frames(tmp_path / "a.wav") == 0
 
 
@@ -98,7 +106,9 @@ def test_time_limit_and_parent_exit_end_recording(tmp_path):
 STUB = textwrap.dedent("""
     import os, threading, time
     SILENT = os.environ.get("FAKE_SILENT") == "1"
-    time.sleep(float(os.environ.get("FAKE_IMPORT_SECONDS", "0")))
+    if "FAKE_IMPORT_MARKER" in os.environ:  # announce the import, then take a while
+        open(os.environ["FAKE_IMPORT_MARKER"], "w").close()
+        time.sleep(2)
 
     class RawInputStream:
         def __init__(self, callback, blocksize, **kwargs):
@@ -156,14 +166,18 @@ def test_mac_recorder_reaching_its_own_limit_is_not_a_failure(tmp_path, fake_sou
 def test_stop_during_the_sounddevice_import_still_finalizes(
     tmp_path, fake_sounddevice, monkeypatch
 ):
-    monkeypatch.setenv("FAKE_IMPORT_SECONDS", "1")
+    marker = tmp_path / "importing"
+    monkeypatch.setenv("FAKE_IMPORT_MARKER", str(marker))
     proc = subprocess.Popen(
         [sys.executable, "-P", "-m", "dictate.record", str(tmp_path / "a.wav")],
         stdout=subprocess.PIPE,
     )
-    time.sleep(0.5)  # Python is up; sounddevice is still importing
+    deadline = time.monotonic() + 10
+    while not marker.exists():
+        assert time.monotonic() < deadline, "sounddevice was never imported"
+        time.sleep(0.01)
     proc.send_signal(signal.SIGINT)
-    proc.wait(timeout=5)
+    proc.wait(timeout=10)
     proc.stdout.close()
-    assert proc.returncode == record.SILENT  # stopped before any audio arrived
+    assert proc.returncode == 0  # nothing recorded: not a silent microphone
     assert frames(tmp_path / "a.wav") == 0
