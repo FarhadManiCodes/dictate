@@ -1,0 +1,6 @@
+# dictate on this Mac. Hotwords: only unusual words the model gets wrong (a short list
+# works better than a long one). Replacements: exact fixes, whole-word, case-insensitive.
+hotwords = ["digipolitical"]
+
+[replacements]
+"coin board" = "coined word"

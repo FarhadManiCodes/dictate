@@ -20,4 +20,9 @@ hotwords = ["papis", "papis-ask", "niche"]   # recognition context (default prof
 ```
 
 A profile-level `hotwords = ""` turns hotwords off for that profile.
+
+**macOS (Apple Silicon, 14+):** copy this folder to the Mac and run `bash install-mac.sh`.
+No Homebrew or sudo: it installs uv, llama.cpp (Metal) and `dictate` under your home folder,
+checks itself on generated speech, and sets up two Shortcuts (toggle and cancel) for the
+hotkeys. `bash install-mac.sh --uninstall` removes it again, keeping history and config.
 See `dictation_app_strategy.md` for the design and the model benchmark.

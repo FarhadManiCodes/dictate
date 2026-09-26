@@ -1,0 +1,231 @@
+#!/bin/bash
+# Install dictate on an Apple Silicon Mac: no Homebrew, no sudo, everything under ~/.
+# Safe to re-run; it updates in place and never overwrites an existing config.
+#
+#   bash install-mac.sh                 install or update
+#   bash install-mac.sh --no-shortcuts  skip creating the Shortcuts (CI)
+#   bash install-mac.sh --uninstall     remove it, keeping history and config
+set -euo pipefail
+
+# Pinned downloads, checked against these sha256 sums.
+UV_VERSION=0.12.19
+UV_SHA256=a9a8df1eedeb192f2e47e40e2faabfb387db4b850209118786d42f89dde3e0ba
+LLAMA_BUILD=b11193  # libllama 0.5.0, as tested on Linux
+LLAMA_SHA256=d95b9af91fcf519db2c9fba9068ba75d4e858df35c8e6a08bec3e10055bb4fe2
+
+REPO_DIR=$(cd "$(dirname "$0")" && pwd)
+BIN=$HOME/.local/bin
+SHARE=$HOME/.local/share/dictate
+LLAMA_DIR=$SHARE/llama.cpp
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/dictate/config.toml
+WRAPPER_MARK="# written by dictate's install-mac.sh"
+
+step() { printf '\n==> %s\n' "$*"; }
+die() { printf '\nerror: %s\n' "$*" >&2; exit 1; }
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+download() {  # url sha256 destination
+    curl -fsSL --retry 3 -o "$3" "$1" || die "could not download $1"
+    echo "$2  $3" | shasum -a 256 -c - >/dev/null || die "checksum mismatch for $1"
+}
+
+check_mac() {
+    [ "$(uname -s)" = Darwin ] || die "this installer is for macOS"
+    # hw.optional.arm64 is 1 even when this shell runs under Rosetta.
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || die "needs an Apple Silicon Mac"
+    local major
+    major=$(sw_vers -productVersion | cut -d. -f1)
+    [ "$major" -ge 14 ] || die "needs macOS 14 or newer (this is $(sw_vers -productVersion))"
+}
+
+install_uv() {
+    if command -v uv >/dev/null; then
+        UV=$(command -v uv)
+    elif [ -x "$BIN/uv" ]; then
+        UV=$BIN/uv
+    else
+        step "Installing uv $UV_VERSION"
+        download "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz" \
+            "$UV_SHA256" "$TMP/uv.tar.gz"
+        tar xzf "$TMP/uv.tar.gz" -C "$TMP"
+        mkdir -p "$BIN"
+        mv "$TMP/uv-aarch64-apple-darwin/uv" "$TMP/uv-aarch64-apple-darwin/uvx" "$BIN/"
+        UV=$BIN/uv
+    fi
+}
+
+install_llama() {
+    local dest=$LLAMA_DIR/$LLAMA_BUILD
+    if [ ! -x "$dest/llama-server" ]; then
+        step "Installing llama.cpp $LLAMA_BUILD (Metal)"
+        download "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_BUILD/llama-$LLAMA_BUILD-bin-macos-arm64.tar.gz" \
+            "$LLAMA_SHA256" "$TMP/llama.tar.gz"
+        tar xzf "$TMP/llama.tar.gz" -C "$TMP"
+        mkdir -p "$LLAMA_DIR"
+        rm -rf "$dest"
+        mv "$TMP/llama-$LLAMA_BUILD" "$dest"
+    fi
+    local old
+    for old in "$LLAMA_DIR"/*; do
+        [ "$old" = "$dest" ] || rm -rf "$old"
+    done
+    # A wrapper rather than a symlink, so the binary finds the libraries next to it.
+    if [ -e "$BIN/llama-server" ] && ! grep -q "$WRAPPER_MARK" "$BIN/llama-server"; then
+        die "$BIN/llama-server exists and isn't ours; move it away and re-run"
+    fi
+    mkdir -p "$BIN"
+    printf '#!/bin/sh\n%s\nexec "%s/llama-server" "$@"\n' "$WRAPPER_MARK" "$dest" >"$BIN/llama-server"
+    chmod +x "$BIN/llama-server"
+}
+
+install_dictate() {
+    step "Installing dictate"
+    # --reinstall-package: the version number doesn't change between updates.
+    "$UV" tool install --force --reinstall-package dictate "$REPO_DIR"
+    "$UV" tool update-shell >/dev/null 2>&1 || true  # puts ~/.local/bin on PATH for Terminal
+    if [ ! -f "$CONFIG" ]; then
+        mkdir -p "$(dirname "$CONFIG")"
+        cp "$REPO_DIR/mac/config.toml" "$CONFIG"
+        echo "Config written to $CONFIG"
+    else
+        echo "Keeping your config at $CONFIG"
+    fi
+}
+
+self_test() {
+    step "Self-test (the first run downloads the speech model, about 1 GB)"
+    say -o "$TMP/test.aiff" "Testing dictation, one two three."
+    afconvert -f WAVE -d LEI16@16000 -c 1 "$TMP/test.aiff" "$TMP/test.wav"
+    local text
+    text=$(PATH="$BIN:$PATH" "$BIN/dictate" transcribe "$TMP/test.wav") || die "self-test failed"
+    echo "Heard: $text"
+    case $(printf '%s' "$text" | tr '[:upper:]' '[:lower:]') in
+        *testing*) ;;
+        *) die "self-test transcribed the wrong text" ;;
+    esac
+}
+
+make_shortcut() {  # name, dictate subcommand
+    local dir=$SHARE/shortcuts
+    local script="export PATH=\"\$HOME/.local/bin:\$PATH\"; exec dictate $2"
+    mkdir -p "$dir"
+    cat >"$TMP/$1.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>WFWorkflowActions</key>
+  <array>
+    <dict>
+      <key>WFWorkflowActionIdentifier</key>
+      <string>is.workflow.actions.runshellscript</string>
+      <key>WFWorkflowActionParameters</key>
+      <dict>
+        <key>Script</key>
+        <string>$script</string>
+        <key>Shell</key>
+        <string>/bin/zsh</string>
+        <key>InputMode</key>
+        <string>to stdin</string>
+      </dict>
+    </dict>
+  </array>
+  <key>WFWorkflowClientVersion</key>
+  <string>2605.0.5</string>
+  <key>WFWorkflowMinimumClientVersion</key>
+  <integer>900</integer>
+  <key>WFWorkflowMinimumClientVersionString</key>
+  <string>900</string>
+  <key>WFWorkflowIcon</key>
+  <dict>
+    <key>WFWorkflowIconStartColor</key>
+    <integer>4282601983</integer>
+    <key>WFWorkflowIconGlyphNumber</key>
+    <integer>59511</integer>
+  </dict>
+  <key>WFWorkflowImportQuestions</key>
+  <array/>
+  <key>WFWorkflowInputContentItemClasses</key>
+  <array/>
+  <key>WFWorkflowOutputContentItemClasses</key>
+  <array/>
+  <key>WFWorkflowTypes</key>
+  <array/>
+  <key>WFWorkflowHasShortcutInputVariables</key>
+  <false/>
+</dict>
+</plist>
+EOF
+    # set -e doesn't apply inside an `if` condition, hence the explicit returns.
+    plutil -convert binary1 -o "$TMP/$1-unsigned.shortcut" "$TMP/$1.plist" || return 1
+    # Kept, not in $TMP: `open` hands the file to Shortcuts, which reads it later.
+    shortcuts sign --mode anyone --input "$TMP/$1-unsigned.shortcut" \
+        --output "$dir/$1.shortcut" || return 1
+    open "$dir/$1.shortcut"
+}
+
+install_shortcuts() {
+    step "Creating the Shortcuts"
+    if make_shortcut "Dictate" toggle && make_shortcut "Cancel Dictation" cancel; then
+        echo "Shortcuts opened two import windows: click \"Add Shortcut\" in each."
+    else
+        echo "Could not create the Shortcuts automatically; make them by hand (see the steps below)."
+    fi
+}
+
+finish() {
+    osascript -e 'display notification "Dictation is installed" with title "dictate"' || true
+    cat <<'EOF'
+
+Done. A few clicks are left (once only):
+
+ 1. Shortcuts app > Settings > Advanced: turn on "Allow Running Scripts".
+ 2. If the import windows didn't appear, make two shortcuts by hand, each with one
+    "Run Shell Script" action:
+      Dictate:           export PATH="$HOME/.local/bin:$PATH"; exec dictate toggle
+      Cancel Dictation:  export PATH="$HOME/.local/bin:$PATH"; exec dictate cancel
+ 3. In Shortcuts, open each one, click (i) > "Add Keyboard Shortcut":
+      Dictate: Option-Command-D     Cancel Dictation: Option-Command-.
+ 4. System Settings > Notifications: allow notifications for the app that just showed
+    "Dictation is installed" (probably Script Editor), so you see "Recording…" and "Copied".
+ 5. Press Option-Command-D: macOS asks for the Microphone. Click Allow, then try again.
+
+Use: Option-Command-D, speak, Option-Command-D again, then Command-V to paste.
+EOF
+}
+
+uninstall() {
+    if command -v uv >/dev/null || [ -x "$BIN/uv" ]; then
+        "$(command -v uv || echo "$BIN/uv")" tool uninstall dictate || true
+    fi
+    rm -rf "$LLAMA_DIR" "$SHARE/shortcuts"
+    if [ -e "$BIN/llama-server" ] && grep -q "$WRAPPER_MARK" "$BIN/llama-server"; then
+        rm -f "$BIN/llama-server"
+    fi
+    echo "Removed dictate. Kept your history ($SHARE) and config ($CONFIG);"
+    echo "delete the two shortcuts in the Shortcuts app, and uv ($BIN/uv) if nothing else uses it."
+}
+
+main() {
+    local shortcuts=1 arg
+    for arg in "$@"; do
+        case $arg in
+            --no-shortcuts) shortcuts=0 ;;
+            --uninstall) uninstall; return ;;
+            *) die "unknown option $arg" ;;
+        esac
+    done
+    check_mac
+    install_uv
+    install_llama
+    install_dictate
+    self_test
+    if [ "$shortcuts" = 1 ]; then
+        install_shortcuts
+    fi
+    finish
+}
+
+main "$@"
