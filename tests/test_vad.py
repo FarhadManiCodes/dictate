@@ -1,7 +1,10 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from dictate.engines import vad
+from dictate.engines.audio import read_wav
 
 HOP = vad.HOP
 SR = 16000
@@ -29,7 +32,13 @@ def test_short_pauses_merge_and_long_ones_split():
     speech, short, long_ = [0.9] * hops(2), [0.0] * hops(1), [0.0] * hops(2)
     probs = speech + short + speech + long_ + speech
     result = spans(probs, len(probs) * HOP / SR)
-    assert len(result) == 2  # the 1 s pause joins, the 2 s pause splits (limit 1.5 s)
+    pad = vad.SPEECH_PAD_MS * SR // 1000
+    second_start = (3 * hops(2) + hops(1)) * HOP  # after speech, 1 s, speech, 2 s pause
+    # The 1 s pause joins, the 2 s pause splits (the limit is 1.5 s).
+    assert result == [
+        (0, 2 * hops(2) * HOP + hops(1) * HOP + pad),
+        (second_start - pad, len(probs) * HOP),
+    ]
 
 
 def test_blips_are_dropped_and_padding_stays_inside_the_audio():
@@ -54,24 +63,33 @@ def test_silence_gives_nothing():
 
 
 class FakeModel:
-    """Scripted probabilities; records each frame's length."""
+    """Scripted probabilities; records each frame and passes on a counting state."""
 
     def __init__(self, probabilities):
         self.probabilities = iter(probabilities)
         self.frames = []
+        self.states = []
 
     def run(self, outputs, inputs):
-        self.frames.append(inputs["input"].shape)
-        return np.array([[next(self.probabilities)]], np.float32), inputs["state"]
+        self.frames.append(inputs["input"].copy())
+        self.states.append(float(inputs["state"][0, 0, 0]))
+        return np.array([[next(self.probabilities)]], np.float32), inputs["state"] + 1
 
 
-@pytest.mark.parametrize("samples", [100, HOP, HOP + 10, 10 * HOP, 10 * HOP + 7])
-def test_every_frame_has_context_and_every_sample_is_covered(samples):
+@pytest.mark.parametrize("samples", [100, HOP, HOP + 10, 600, 2 * HOP, 10 * HOP, 10 * HOP + 7])
+def test_frames_are_aligned_with_context_and_cover_every_sample(samples):
     segmenter = vad.SpeechSegmenter.__new__(vad.SpeechSegmenter)
     segmenter._model = FakeModel([0.0] * 100)
-    probs = list(segmenter._probabilities(np.zeros(samples, np.float32)))
-    assert set(segmenter._model.frames) == {(1, vad.CONTEXT + HOP)}
-    assert len(probs) == max(1, -(-samples // HOP))  # one per hop, rounding up
+    audio = np.arange(1, samples + 1, dtype=np.float32)  # distinct, non-zero values
+    probs = list(segmenter._probabilities(audio))
+    count = max(1, -(-samples // HOP))  # one per hop, rounding up
+    assert len(probs) == count
+    padded = np.concatenate([np.zeros(vad.CONTEXT), audio, np.zeros(HOP + vad.CONTEXT)])
+    for k, frame in enumerate(segmenter._model.frames):
+        # Frame k is hop k plus the 64 samples before it, zero-padded at the edges.
+        assert frame.shape == (1, vad.CONTEXT + HOP)
+        assert np.array_equal(frame[0], padded[k * HOP : k * HOP + vad.CONTEXT + HOP])
+    assert segmenter._model.states == list(range(count))  # state carried frame to frame
 
 
 def test_segments_get_a_silent_tail():
@@ -88,3 +106,22 @@ def test_other_sample_rates_are_refused():
     segmenter = vad.SpeechSegmenter.__new__(vad.SpeechSegmenter)
     with pytest.raises(ValueError, match="16 kHz"):
         list(segmenter.segments(np.zeros(100, np.float32), 8000))
+
+
+SAMPLES = Path(__file__).parent.parent / "samples"
+
+
+@pytest.fixture
+def real_segmenter(monkeypatch):
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    try:
+        return vad.SpeechSegmenter()
+    except Exception:
+        pytest.skip("Silero model not downloaded")
+
+
+@pytest.mark.parametrize("clip", ["background.wav", "silence.wav", "typing.wav"])
+def test_the_real_model_finds_no_speech_in_noise(real_segmenter, clip):
+    if not (SAMPLES / clip).exists():
+        pytest.skip("private samples not present")
+    assert list(real_segmenter.segments(read_wav(SAMPLES / clip), SR)) == []

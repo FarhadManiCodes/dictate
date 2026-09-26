@@ -21,7 +21,8 @@ VAD_OPTIONS = {"max_speech_duration_s": 60, "min_silence_duration_ms": 1500}
 TAIL_SECONDS = 0.5
 
 HOP, CONTEXT = 512, 64  # at 16 kHz
-THRESHOLD, NEG_THRESHOLD = 0.5, 0.35
+# 0.35 as float32, as onnx-asr compared it, so the boundary behaves identically.
+THRESHOLD, NEG_THRESHOLD = 0.5, float(np.float32(0.35))
 MIN_SPEECH_MS, SPEECH_PAD_MS = 250, 30
 
 
@@ -30,7 +31,10 @@ class SpeechSegmenter:
 
     def __init__(self):
         path = hub.fetch(*MODEL, revision=REVISION, sha256=MODEL_SHA256)
-        self._model = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        # One thread, as upstream Silero does: a little slower, far less CPU.
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        self._model = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
 
     def segments(self, audio: np.ndarray, sample_rate: int) -> Iterator[np.ndarray]:
         if sample_rate != 16000:
