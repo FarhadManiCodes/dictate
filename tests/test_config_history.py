@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -47,6 +48,16 @@ def test_history_moves_audio_and_logs(tmp_path):
     assert not wav.exists()
     assert (day / entry["audio"]).read_bytes() == b"RIFF"
     assert history.recent(tmp_path / "h", 5) == [entry]
+
+
+def test_a_history_entry_that_cannot_be_written_names_the_audio(tmp_path):
+    wav = tmp_path / "recording-42.wav"
+    wav.write_bytes(b"RIFF")
+    when = datetime(2026, 9, 23, 15, 4, 5).astimezone()
+    (tmp_path / "h" / "2026-09-23" / "history.jsonl").mkdir(parents=True)  # unwritable
+    with pytest.raises(OSError, match="its audio is .*150405-recording-42.wav") as info:
+        history.save(tmp_path / "h", "hello", wav, "en", when)
+    assert Path(str(info.value).rsplit("its audio is ", 1)[1]).read_bytes() == b"RIFF"
 
 
 def test_history_without_audio(tmp_path):

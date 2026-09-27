@@ -34,7 +34,10 @@ def save(
         shutil.move(wav, audio)
         audio.chmod(0o600)
         entry["audio"] = audio.name
-    _append_line(day / "history.jsonl", json.dumps(entry, ensure_ascii=False))
+    try:
+        _append_line(day / "history.jsonl", json.dumps(entry, ensure_ascii=False))
+    except OSError as exc:  # the audio is already in history: say where
+        raise OSError(f"{exc}; its audio is {audio}" if wav is not None else str(exc)) from exc
     return entry
 
 

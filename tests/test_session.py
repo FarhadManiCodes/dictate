@@ -54,6 +54,12 @@ def notes(monkeypatch) -> list[str]:
 
 
 @pytest.fixture(autouse=True)
+def private_data_dir(monkeypatch, tmp_path):
+    # Rescued recordings go under $XDG_DATA_HOME; never the real one.
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+
+@pytest.fixture(autouse=True)
 def restore_signals():
     saved = {sig: signal.getsignal(sig) for sig in session.SESSION_SIGNALS}
     yield
@@ -154,14 +160,34 @@ def test_unreadable_pidfile_is_left_for_its_writer(paths, content):
     assert paths.pidfile.exists()
 
 
-def test_orphan_recordings_are_removed(paths):
-    orphan = paths.wav(999999999)
-    orphan.write_bytes(b"")
+def test_orphan_recordings_keep_audio_and_drop_empty_files(paths, notes, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    empty, full = paths.wav(999999998), paths.wav(999999999)
+    empty.write_bytes(b"RIFF")
+    full.write_bytes(b"RIFF" + bytes(100))
     other = paths.root / "keep.txt"
     other.write_text("x")
-    session._remove_orphan_recordings(paths)
-    assert not orphan.exists()
+    session._keep_orphan_recordings(paths)
+    assert not empty.exists() and not full.exists()
     assert other.exists()
+    (kept,) = (tmp_path / "data" / "dictate" / "failed").glob("failed-*-999999999.wav")
+    assert kept.read_bytes() == b"RIFF" + bytes(100)
+    assert notes == ["Recording from a crashed dictation"]
+
+
+def test_orphan_that_vanishes_during_cleanup_is_skipped(paths, notes, monkeypatch):
+    gone = paths.wav(999999999)
+    gone.write_bytes(b"RIFF" + bytes(100))
+    real_stat = Path.stat
+
+    def vanishing_stat(self, *args, **kwargs):
+        if self == gone:
+            gone.unlink(missing_ok=True)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", vanishing_stat)
+    session._keep_orphan_recordings(paths)
+    assert notes == []
 
 
 def test_status_and_cancel_when_idle(paths):

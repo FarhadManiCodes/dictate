@@ -248,7 +248,7 @@ def run_session(
     pid = os.getpid()
     tag = f"dictate-{pid}"
     wav = paths.wav(pid)
-    _remove_orphan_recordings(paths)
+    _keep_orphan_recordings(paths)
     # Children inherit the signal mask, so the recorder must start before signals are blocked
     # (it stops on SIGINT). Nobody signals us until the pidfile exists.
     recorder = recorder_factory(wav)
@@ -367,8 +367,18 @@ def _rescue(wav: Path, pid: int) -> str:
     return "Audio could not be kept."
 
 
-def _remove_orphan_recordings(paths: Paths) -> None:
+def _keep_orphan_recordings(paths: Paths) -> None:
+    """A session killed outright leaves its recording behind: keep any audio, drop the rest."""
     for wav in paths.root.glob("recording-*.wav"):
         pid = wav.stem.removeprefix("recording-")
-        if not (pid.isdigit() and _is_session(int(pid))):
+        if pid.isdigit() and _is_session(int(pid)):
+            continue
+        try:
+            size = wav.stat().st_size
+        except FileNotFoundError:  # a session that was just finishing took it
+            continue
+        if size > WAV_HEADER and pid.isdigit():  # ours, and the pid keeps names unique
+            kept = _rescue(wav, int(pid))
+            notify("Recording from a crashed dictation", kept, tag="dictate-orphan")
+        else:
             wav.unlink(missing_ok=True)
