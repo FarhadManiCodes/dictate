@@ -48,6 +48,40 @@ def test_history_moves_audio_and_logs(tmp_path):
     assert not wav.exists()
     assert (day / entry["audio"]).read_bytes() == b"RIFF"
     assert history.recent(tmp_path / "h", 5) == [entry]
+    # A pair named by the time, for browsing in the file manager.
+    assert entry["audio"] == "2026-09-23 15.04.wav"
+    assert (day / "2026-09-23 15.04.txt").read_text() == "hello\n"
+    assert (day / "2026-09-23 15.04.txt").stat().st_mode & 0o777 == 0o600
+
+
+def test_history_pairs_stay_apart_within_one_minute_and_a_failure_says_why(tmp_path):
+    when = datetime(2026, 9, 23, 15, 4, 5).astimezone()
+    day = tmp_path / "h" / "2026-09-23"
+    for text in ("first", ""):
+        wav = tmp_path / "recording-42.wav"
+        wav.write_bytes(text.encode() or b"RIFF")
+        history.save(tmp_path / "h", text, wav, "en", when, error=None if text else "failed")
+    assert sorted(p.name for p in day.iterdir()) == [
+        "2026-09-23 15.04 (2).txt",
+        "2026-09-23 15.04 (2).wav",
+        "2026-09-23 15.04.txt",
+        "2026-09-23 15.04.wav",
+        "history.jsonl",
+    ]
+    assert (day / "2026-09-23 15.04.wav").read_bytes() == b"first"
+    assert (day / "2026-09-23 15.04 (2).txt").read_text() == "(failed: failed)\n"
+
+
+def test_a_wav_whose_txt_was_deleted_is_not_overwritten(tmp_path):
+    when = datetime(2026, 9, 23, 15, 4, 5).astimezone()
+    day = tmp_path / "h" / "2026-09-23"
+    day.mkdir(parents=True)
+    (day / "2026-09-23 15.04.wav").write_bytes(b"old")
+    wav = tmp_path / "recording-42.wav"
+    wav.write_bytes(b"new")
+    entry = history.save(tmp_path / "h", "hello", wav, "en", when)
+    assert entry["audio"] == "2026-09-23 15.04 (2).wav"
+    assert (day / "2026-09-23 15.04.wav").read_bytes() == b"old"
 
 
 def test_a_history_entry_that_cannot_be_written_names_the_audio(tmp_path):
@@ -55,7 +89,7 @@ def test_a_history_entry_that_cannot_be_written_names_the_audio(tmp_path):
     wav.write_bytes(b"RIFF")
     when = datetime(2026, 9, 23, 15, 4, 5).astimezone()
     (tmp_path / "h" / "2026-09-23" / "history.jsonl").mkdir(parents=True)  # unwritable
-    with pytest.raises(OSError, match="its audio is .*150405-recording-42.wav") as info:
+    with pytest.raises(OSError, match="its audio is .*2026-09-23 15.04.wav") as info:
         history.save(tmp_path / "h", "hello", wav, "en", when)
     assert Path(str(info.value).rsplit("its audio is ", 1)[1]).read_bytes() == b"RIFF"
 

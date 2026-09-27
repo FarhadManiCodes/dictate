@@ -163,7 +163,7 @@ src/dictate/
   bench.py                # WER benchmark over a folder of clips
   text.py                 # replacements
   desktop.py              # notifications and clipboard (Linux and macOS)
-  history.py              # ~/.local/share/dictate/YYYY-MM-DD/{history.jsonl,<time>-recording-<pid>.wav}
+  history.py              # ~/.local/share/dictate/YYYY-MM-DD/{history.jsonl, "YYYY-MM-DD HH.MM".wav + .txt}; the Mac config uses ~/Dictations
   config.py               # tomllib; ~/.config/dictate/config.toml, all keys optional
 install-mac.sh, mac/      # no-Homebrew, no-sudo Mac installer and her starting config
 tests/                    # pytest with fake recorder/engine; no mic or model needed

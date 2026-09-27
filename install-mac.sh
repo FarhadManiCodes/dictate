@@ -15,7 +15,7 @@ LLAMA_SHA256=d95b9af91fcf519db2c9fba9068ba75d4e858df35c8e6a08bec3e10055bb4fe2
 
 REPO_DIR=$(cd -P -- "$(dirname "$0")" >/dev/null && pwd)
 BIN=$HOME/.local/bin
-SHARE=${XDG_DATA_HOME:-$HOME/.local/share}/dictate  # her history; never touched here
+SHARE=$HOME/Dictations  # history_dir in mac/config.toml; her history is never touched here
 APP=${XDG_DATA_HOME:-$HOME/.local/share}/dictate-app  # uv, llama.cpp, shortcuts: all ours
 LLAMA_DIR=$APP/llama.cpp
 UV=$APP/uv/uv
@@ -210,7 +210,9 @@ Done. A few clicks are left (once only):
 
 Use: Control-Option-D, speak, Control-Option-D again, then Command-V to paste.
 EOF
-    echo "Every dictation (text and audio) is kept in $SHARE, one folder per day;"
+    echo "Every dictation is kept in the history_dir set in $CONFIG"
+    echo "($SHARE unless you changed it; in Finder: your home folder), one folder"
+    echo "per day: the audio and a .txt of the text, named by date and time;"
     echo "run 'dictate history' in Terminal to list the latest."
 }
 
@@ -222,7 +224,8 @@ uninstall() {
     if [ -e "$BIN/llama-server" ] && grep -q "$WRAPPER_MARK" "$BIN/llama-server"; then
         rm -f "$BIN/llama-server"
     fi
-    echo "Removed dictate. Kept your history ($SHARE) and config ($CONFIG)."
+    echo "Removed dictate. Kept your history (history_dir in your config, $SHARE"
+    echo "unless you changed it) and the config itself ($CONFIG)."
     echo "Also left, to delete by hand if nothing else uses them:"
     echo "  the two shortcuts, in the Shortcuts app"
     echo "  the speech model (~1 GB): ~/.cache/huggingface/hub/models--ggml-org--Qwen3-ASR-0.6B-GGUF"

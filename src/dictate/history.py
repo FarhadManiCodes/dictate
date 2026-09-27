@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import shutil
@@ -15,6 +16,9 @@ def save(
 ) -> dict:
     """Append a transcript to history, moving the recording alongside it when given.
 
+    Each dictation is a pair named by its time, "2026-09-27 12.04.wav" and ".txt"
+    (dots: macOS forbids colons; the .txt says why if it failed), next to history.jsonl,
+    which `dictate history` reads.
     Everything is private to the user: these are voice recordings.
     """
     when = when or datetime.now().astimezone()
@@ -29,8 +33,20 @@ def save(
     entry = {"time": when.isoformat(timespec="seconds"), "profile": profile, "text": text}
     if error is not None:
         entry["error"] = error
+    # Creating the .txt claims the name, so two saves in one minute can't collide.
+    stem = base = when.strftime("%Y-%m-%d %H.%M")
+    for n in itertools.count(2):
+        if not (day / f"{stem}.wav").exists():  # a .txt deleted by hand leaves its .wav
+            try:
+                fd = os.open(day / f"{stem}.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                break
+            except FileExistsError:
+                pass
+        stem = f"{base} ({n})"
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write((text or f"(failed: {error or 'no text'})") + "\n")
     if wav is not None:
-        audio = day / f"{when.strftime('%H%M%S')}-{wav.stem}.wav"
+        audio = day / f"{stem}.wav"
         shutil.move(wav, audio)
         audio.chmod(0o600)
         entry["audio"] = audio.name

@@ -1,5 +1,8 @@
 # dictate on this Mac. Hotwords: only unusual words the model gets wrong (a short list
 # works better than a long one). Replacements: exact fixes, whole-word, case-insensitive.
+# Every dictation, by day: "2026-09-27 12.04.wav" with a .txt of its text.
+history_dir = "~/Dictations"
+
 hotwords = ["digipolitical"]
 
 [replacements]
