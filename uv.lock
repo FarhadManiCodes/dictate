@@ -86,7 +86,7 @@ wheels = [
 
 [[package]]
 name = "dictate"
-version = "0.1.1rc4"
+version = "0.1.1rc5"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
