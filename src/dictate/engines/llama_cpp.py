@@ -99,9 +99,11 @@ class LlamaCppEngine:
             hub.fetch(model, mmproj, revision, mmproj_sha256),
         )
         self._log = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the server
+        # --cache-ram 0: no prompt cache. Each request is new audio, so caching it only cost
+        # ~0.5 s per minute of speech and ~800 MB of RAM (measured on 13 clips, same WER).
         server = shlex.join([
             binary, "-m", model_path, "--mmproj", mmproj_path,
-            "-ngl", "99", "-c", "4096", "-np", "1",
+            "-ngl", "99", "-c", "4096", "-np", "1", "--cache-ram", "0",
             "--host", "127.0.0.1", "--port", str(self._port),
         ])  # fmt: skip
         self._closed = False
