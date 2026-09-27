@@ -1,6 +1,6 @@
 [project]
 name = "dictate"
-version = "0.1.1rc2"
+version = "0.1.1rc3"
 description = "Toggle-to-talk voice dictation to the clipboard"
 readme = "README.md"
 requires-python = ">=3.12"
