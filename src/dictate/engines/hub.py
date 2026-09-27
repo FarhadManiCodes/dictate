@@ -41,6 +41,8 @@ def fetch(repo: str, file: str, revision: str | None = None, sha256: str | None 
 
     `revision` is a commit or a branch (default main); a branch's latest commit is
     remembered in refs/<branch>. With `sha256`, a download that doesn't match is refused.
+    The check runs at download time only: a cached file is trusted, since downloads
+    are atomic (.part, checked, then renamed) and hashing ~1 GB per dictation is slow.
     """
     root = cache_dir() / f"models--{repo.replace('/', '--')}"
     revision = revision or "main"

@@ -163,6 +163,7 @@ def test_mac_recorder_reports_a_silent_microphone(tmp_path, fake_sounddevice, mo
     wait_for_audio(tmp_path / "a.wav", 2 * record.MIN_SILENT_SECONDS)
     with pytest.raises(recorder.RecordingError, match="Microphone"):
         rec.stop()
+    assert not (tmp_path / "a.wav").exists()  # only zeros: not kept
 
 
 def test_mac_recorder_reaching_its_own_limit_is_not_a_failure(tmp_path, fake_sounddevice):

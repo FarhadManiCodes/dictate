@@ -8,7 +8,7 @@ There are two uses: speaking rough ideas and short replies to Claude Code and ot
 
 **Requirements:** imperfect is fine, but **the model must not hallucinate** (invent text that wasn't said). That rules out autoregressive and LLM-based recognizers (the Whisper family, Voxtral, Gemini, Omnilingual-LLM), which are the ones that make up sentences during silence or noise. Non-autoregressive models (transducer/TDT, CTC) output only tokens tied to audio frames and don't have that failure mode.
 
-**Model: chosen by benchmark on the user's voice (see Model selection). Parakeet TDT 0.6B v2 is the placeholder default** (English, with punctuation and casing, fast on CPU, TDT decoder). Fine-tuning stays a later option. The history log quietly collects real data for it.
+**Model: Qwen3-ASR 0.6B (Q8_0 GGUF) via llama.cpp, behind a Silero VAD gate** (chosen by benchmark on the user's voice; see Model selection and Decision). Parakeet TDT 0.6B v2 was the placeholder default before the benchmark. Fine-tuning stays a later option. The history log quietly collects real data for it.
 
 **Farsi (later, not v1).** English + Farsi does *not* cost the same as English only. No single hallucination-free model does both well: Parakeet v3/Canary support 25 European languages but not Farsi, and GigaAM Multilingual doesn't either (ru/en/kk/ky/uz). The best hallucination-free Farsi candidate is **Meta Omnilingual ASR CTC** (300M/1B, sherpa-onnx exports on Hugging Face, int8 available). It's CTC, so it doesn't hallucinate, but its output has no punctuation, its English is weaker than Parakeet's, and its Farsi quality is untested. So the plan is a **second model on a second hotkey**, not a replacement. Mixing languages mid-sentence stays out of scope. v1 keeps this cheap to add: engines come from named **profiles** in config, and `toggle` takes `--profile` (default `en`). Adding Farsi later means one new engine module (sherpa-onnx) plus one config block and one keybinding.
 
@@ -98,7 +98,7 @@ Next steps agreed:
 ## Language: Python
 
 - The inference work runs in onnxruntime (C++) whatever the language, so Python adds almost no overhead on the hot path.
-- **`onnx-asr`** (MIT; deps are numpy + onnxruntime, no torch) already implements Parakeet v2/v3, Canary, Whisper and Silero VAD, including mel preprocessing and decoding. Switching models is one string. Rust (`ort`, sherpa-rs) or Go would mean reimplementing or binding that pipeline. That's weeks of work for a startup-time gain that the "load while recording" design already hides.
+- (Written before the model choice; the runtime now needs only numpy + onnxruntime, and onnx-asr is bench-only.) **`onnx-asr`** (MIT; deps are numpy + onnxruntime, no torch) already implements Parakeet v2/v3, Canary, Whisper and Silero VAD, including mel preprocessing and decoding. Switching models is one string. Rust (`ort`, sherpa-rs) or Go would mean reimplementing or binding that pipeline. That's weeks of work for a startup-time gain that the "load while recording" design already hides.
 - It matches the dotfiles conventions: `capture-ocr` is Python, and CLIs install via `uv tool`.
 - Rust would be the choice later only if this became a distributable GUI app (the way Handy is). Nothing in v1 needs it.
 
@@ -106,7 +106,7 @@ Checked: onnxruntime 1.30 ships cp314 wheels. onnx-asr 0.12.0 excludes some onnx
 
 ## Architecture
 
-One CLI with no long-running daemon. The first press starts a detached **session process**. The second press sends it a signal.
+One CLI with no long-running daemon. The diagram shows Linux; on macOS the recorder is `python -m dictate.record` (sounddevice), the clipboard `pbcopy` and notifications `osascript`, installed by `install-mac.sh`. The first press starts a detached **session process**. The second press sends it a signal.
 
 ```
 press 1: dictate toggle ──no live session──▶ spawn `dictate _session` (start_new_session=True), exit
@@ -132,38 +132,48 @@ Key decisions:
 class Engine(Protocol):
     def transcribe(self, wav_path: Path) -> str: ...
 ```
-v1 has one backend, `OnnxAsrEngine(model="nemo-parakeet-tdt-0.6b-v2", quantization="int8", vad=True)`. A new backend (e.g. sherpa-onnx for Omnilingual Farsi) is one module plus a registry entry. Config maps profile names to backend and model:
+The runtime backend is `LlamaCppEngine` (`engine = "llama-cpp"`): it starts `llama-server` per dictation, feeds it the Silero VAD segments, and passes the hotwords as context. `onnx-asr`, `transcribe-cpp`, `hf-ctc` and `hf-qwen3` are bench-only engines (`uv sync --group bench` / `bench-hf`). A new backend is one module plus a registry entry. Config maps profile names to backend and model:
 
 ```toml
 [profiles.en]            # built-in default; the file itself is optional
-engine = "onnx-asr"
-model = "nemo-parakeet-tdt-0.6b-v2"
-quantization = "int8"
-# later: [profiles.fa] engine = "sherpa-onnx", model = "<omnilingual ctc dir>"
+engine = "llama-cpp"
+model = "ggml-org/Qwen3-ASR-0.6B-GGUF"
+file = "Qwen3-ASR-0.6B-Q8_0.gguf"
+mmproj = "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"
+revision = "928ab958…"   # plus sha256 / mmproj_sha256: the tested files, byte for byte
+# another model drops the inherited pins
 ```
 `dictate toggle --profile fa` and `dictate transcribe FILE --profile X` let you compare models directly on history WAVs.
 
 ## Project layout (`~/projects/audio_text`, git init)
 
 ```
-pyproject.toml            # name "dictate", script dictate = "dictate.cli:main"; deps: numpy + onnxruntime (2026-09-26; onnx-asr and huggingface_hub were dropped)
+pyproject.toml            # name "dictate", script dictate = "dictate.cli:main"; deps: numpy, onnxruntime, sounddevice (macOS only)
 src/dictate/
-  cli.py                  # toggle | cancel | status | history [-n] | transcribe FILE | _session (hidden)
-  session.py              # session lifecycle: pidfile, signals, orchestration
-  recorder.py             # pw-record subprocess wrapper
+  cli.py                  # toggle | cancel | status | history [-n] | transcribe FILE | bench | _session (hidden)
+  session.py              # session lifecycle: pidfile, signals, orchestration, keeping failed audio
+  recorder.py             # recorder wrapper: pw-record on Linux, dictate.record on macOS
+  record.py               # macOS recorder process (sounddevice)
   engines/__init__.py     # Engine protocol + registry/load()
-  engines/onnx_asr.py     # Parakeet via onnx-asr (+ VAD)
-  desktop.py              # notify-send (capture-ocr style) and wl-copy
+  engines/llama_cpp.py    # Qwen3-ASR via llama-server (runtime default)
+  engines/vad.py          # Silero VAD on onnxruntime (the anti-hallucination gate)
+  engines/hub.py          # small pinned Hugging Face downloader (stdlib)
+  engines/audio.py        # WAV reading
+  engines/onnx_asr.py, transcribe_cpp.py, hf.py   # bench-only engines
+  bench.py                # WER benchmark over a folder of clips
+  text.py                 # replacements
+  desktop.py              # notifications and clipboard (Linux and macOS)
   history.py              # ~/.local/share/dictate/YYYY-MM-DD/{history.jsonl,<time>-recording-<pid>.wav}
   config.py               # tomllib; ~/.config/dictate/config.toml, all keys optional
+install-mac.sh, mac/      # no-Homebrew, no-sudo Mac installer and her starting config
 tests/                    # pytest with fake recorder/engine; no mic or model needed
 ```
 
-Config keys (all optional): `profiles.<name>.{engine,model,quantization}`, `max_seconds`, `keep_audio` (default **true**: the user chose to keep text + audio, about 2 MB/min), `history_dir`.
+Config keys (all optional): `profiles.<name>.{engine,model,file,mmproj,revision,sha256,mmproj_sha256,hotwords,vad}`, `hotwords`, `replacements`, `max_seconds`, `keep_audio` (default **true**: the user chose to keep text + audio, about 2 MB/min), `history_dir`.
 
 Clipboard: pipe the text into `wl-copy` on stdin (it forks its own server, so don't wait on it with a pipe left open). Paste with Ctrl+Shift+V in foot.
 
-## Implementation order
+## Implementation order (v1, done)
 
 1. `pyproject.toml`, the engine module, and `dictate transcribe FILE`. Check Parakeet on a recorded clip (short and more than 60 s) before building anything else.
 2. Recorder + session + toggle/cancel/status, then test by hand from a terminal.

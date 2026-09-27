@@ -85,6 +85,7 @@ class Recorder:
         if self._proc.stdout:
             self._proc.stdout.close()
         if self._mac and self._proc.returncode == SILENT:
+            self.path.unlink(missing_ok=True)  # only zeros: nothing worth keeping
             raise RecordingError(
                 "the microphone gave only silence; allow it in System Settings › "
                 "Privacy & Security › Microphone"

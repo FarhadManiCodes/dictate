@@ -123,7 +123,7 @@ def cmd_session(args: argparse.Namespace) -> int:
     cfg = load_config(args.profile)
 
     def save(text: str, wav: Path, error: str | None) -> None:
-        # A failed transcription keeps its audio even with keep_audio off.
+        # A failed dictation keeps its audio even with keep_audio off.
         keep = cfg.keep_audio or error is not None
         history.save(cfg.history_dir, text, wav if keep else None, args.profile, error=error)
 
@@ -135,6 +135,7 @@ def cmd_session(args: argparse.Namespace) -> int:
         recorder_factory=lambda wav: Recorder(wav, max_seconds=cfg.max_seconds + 5),
         save=save,
         postprocess=lambda text: apply_replacements(text, cfg.replacements),
+        keep_audio=cfg.keep_audio,
     )
     print(result, flush=True)
     return 1 if result == "failed" else 0

@@ -197,6 +197,49 @@ def test_save_failure_still_copies(paths):
     assert copied == ["kept"]
 
 
+@pytest.mark.parametrize("keep_audio", [True, False])
+def test_save_failure_after_transcription_rescues_audio(paths, tmp_path, monkeypatch, keep_audio):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+    def broken_save(text, wav, error):
+        raise OSError("disk full")
+
+    copied: list[str] = []
+    result = session.run_session(
+        paths,
+        lambda: FakeEngine("kept"),
+        0.1,
+        recorder_factory=FakeRecorder,
+        copy=copied.append,
+        save=broken_save,
+        keep_audio=keep_audio,
+    )
+    assert (result, copied) == ("copied", ["kept"])
+    rescued = list((tmp_path / "data" / "dictate" / "failed").glob("failed-*.wav"))
+    assert len(rescued) == (1 if keep_audio else 0)
+    assert not list(paths.root.glob("recording-*.wav"))
+
+
+def test_unwritable_rescue_dir_still_copies(paths, tmp_path, monkeypatch):
+    (tmp_path / "data").write_text("")  # a file, so nothing can be created under it
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+
+    def broken_save(text, wav, error):
+        raise OSError("disk full")
+
+    copied: list[str] = []
+    result = session.run_session(
+        paths,
+        lambda: FakeEngine("kept"),
+        0.1,
+        recorder_factory=FakeRecorder,
+        copy=copied.append,
+        save=broken_save,
+    )
+    assert (result, copied) == ("copied", ["kept"])
+    assert len(list(paths.root.glob("failed-*.wav"))) == 1  # fell back to the runtime dir
+
+
 def test_clipboard_failure_shows_text(paths, notes):
     def broken_copy(text):
         raise OSError("no display")
@@ -216,10 +259,39 @@ def test_recorder_death_ends_session(paths, notes):
         def stop(self) -> Path:
             raise RecordingError("pw-record exited early")
 
+    saved = []
     result = session.run_session(
-        paths, lambda: FakeEngine("x"), 5, recorder_factory=DyingRecorder, copy=lambda t: None
+        paths,
+        lambda: FakeEngine("x"),
+        5,
+        recorder_factory=DyingRecorder,
+        copy=lambda t: None,
+        save=lambda text, wav, error: saved.append(error),
     )
     assert result == "failed"
+    assert saved == []  # no file, nothing to keep
+
+
+def test_recorder_death_keeps_what_was_recorded(paths, notes):
+    class DyingRecorder(FakeRecorder):
+        def alive(self) -> bool:
+            return False
+
+        def stop(self) -> Path:
+            self.path.write_bytes(b"RIFF" + bytes(100))
+            raise RecordingError("pw-record exited early")
+
+    saved = []
+    result = session.run_session(
+        paths,
+        lambda: FakeEngine("x"),
+        5,
+        recorder_factory=DyingRecorder,
+        copy=lambda t: None,
+        save=lambda text, wav, error: saved.append((text, wav.exists(), error)),
+    )
+    assert result == "failed"
+    assert saved == [("", True, "recording: pw-record exited early")]
 
 
 CHILD = """

@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +31,7 @@ SESSION_SIGNALS = {STOP, CANCEL, signal.SIGTERM, signal.SIGINT}
 STARTUP_TIMEOUT = 10.0 if sys.platform == "darwin" else 5.0
 HAS_PROC = Path("/proc/self").exists()  # Linux; elsewhere ps
 POLL_SECONDS = 0.05
+WAV_HEADER = 44  # bytes; a WAV no longer than this holds no audio
 
 
 def runtime_dir() -> Path:
@@ -241,6 +242,7 @@ def run_session(
     copy: Callable[[str], None] = copy_to_clipboard,
     save: Callable[[str, Path, str | None], None] = lambda text, wav, error: None,
     postprocess: Callable[[str], str] = lambda text: text,
+    keep_audio: bool = True,
 ) -> str:
     """Run one recording session and return how it ended."""
     pid = os.getpid()
@@ -270,7 +272,12 @@ def run_session(
         except RecordingError as exc:
             if cancelled:
                 return "cancelled"
-            notify("Dictation failed", f"recording: {exc}; see {paths.log}", "critical", tag=tag)
+            kept = ""
+            if wav.exists() and wav.stat().st_size > WAV_HEADER:  # it recorded something
+                kept = "\n" + _keep_audio(save, wav, f"recording: {exc}", pid, tag)
+            notify(
+                "Dictation failed", f"recording: {exc}; see {paths.log}{kept}", "critical", tag=tag
+            )
             return "failed"
 
         if cancelled:
@@ -287,10 +294,12 @@ def run_session(
         except Exception as exc:
             # Keep the audio so the dictation can be re-transcribed later.
             error = str(exc) or type(exc).__name__
-            kept = "Audio kept in history."
-            if not _save(save, "", wav, error, tag):
-                kept = _rescue(wav, pid)
-            notify("Dictation failed", f"{error}\n{kept}", "critical", tag=tag)
+            notify(
+                "Dictation failed",
+                f"{error}\n{_keep_audio(save, wav, error, pid, tag)}",
+                "critical",
+                tag=tag,
+            )
             return "failed"
         try:
             text = postprocess(text)
@@ -299,7 +308,8 @@ def run_session(
         if not text:
             notify("No speech detected", timeout_ms=2000, tag=tag)
             return "empty"
-        _save(save, text, wav, None, tag)
+        if not _save(save, text, wav, None, tag) and keep_audio:
+            _rescue(wav, pid)
         try:
             copy(text)
         except Exception as exc:
@@ -330,6 +340,13 @@ def _save(save, text: str, wav: Path, error: str | None, tag: str) -> bool:
     return True
 
 
+def _keep_audio(save, wav: Path, error: str, pid: int, tag: str) -> str:
+    """Put a failed dictation's audio in history, or anywhere it survives."""
+    if _save(save, "", wav, error, tag):
+        return "Audio kept in history."
+    return _rescue(wav, pid)
+
+
 def _rescue(wav: Path, pid: int) -> str:
     """Move a recording that history could not take somewhere it survives a logout."""
     if not wav.exists():
@@ -337,7 +354,8 @@ def _rescue(wav: Path, pid: int) -> str:
     name = f"failed-{time.strftime('%Y%m%d-%H%M%S')}-{pid}.wav"
     data = os.environ.get("XDG_DATA_HOME", "")
     base = Path(data) if data.startswith("/") else Path.home() / ".local/share"
-    (base / "dictate").mkdir(mode=0o700, parents=True, exist_ok=True)
+    with suppress(OSError):  # then the loop falls back to the runtime dir
+        (base / "dictate").mkdir(mode=0o700, parents=True, exist_ok=True)
     rescue_dir = base / "dictate" / "failed"
     # Not named recording-*.wav, so orphan cleanup leaves it alone either way.
     for target in (rescue_dir / name, wav.with_name(name)):
