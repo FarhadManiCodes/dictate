@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -103,3 +104,11 @@ def test_runtime_dir_without_xdg_is_per_user(monkeypatch, tmp_path):
     path = session.runtime_dir()
     assert path == tmp_path / f"dictate-{session.os.getuid()}"
     assert path.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("args", [["--model"], ["--model", "2b"], ["--bogus"]])
+def test_the_mac_installer_rejects_bad_options(args):
+    script = Path(__file__).parent.parent / "install-mac.sh"
+    run = subprocess.run(["/bin/bash", str(script), *args], capture_output=True, text=True)
+    assert run.returncode == 1
+    assert "error:" in run.stderr

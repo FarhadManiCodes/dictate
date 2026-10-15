@@ -3,6 +3,7 @@
 # Safe to re-run; it updates in place and never overwrites an existing config.
 #
 #   bash install-mac.sh                 install or update
+#   bash install-mac.sh --model 1.7b    the larger speech model (2.5 GB) instead of 0.6B (1 GB)
 #   bash install-mac.sh --no-shortcuts  skip creating the Shortcuts (CI)
 #   bash install-mac.sh --uninstall     remove it, keeping history and config
 set -euo pipefail
@@ -24,6 +25,7 @@ UV=$APP/uv/uv
 # Her own uv settings (if any) must not move or change what we install.
 export UV_NO_CONFIG=1 UV_TOOL_BIN_DIR=$BIN
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/dictate/config.toml
+MODEL=0.6b
 WRAPPER_MARK="# written by dictate's install-mac.sh"
 
 step() { printf '\n==> %s\n' "$*"; }
@@ -35,6 +37,14 @@ trap 'rm -rf "$TMP"' EXIT
 download() {  # url sha256 destination
     curl -fsSL --retry 3 -o "$3" "$1" || die "could not download $1"
     echo "$2  $3" | shasum -a 256 -c - >/dev/null || die "checksum mismatch for $1"
+}
+
+check_model() {
+    # A config of hers is never edited, so the larger model can only go into a new one.
+    [ "$MODEL" = 1.7b ] && [ -f "$CONFIG" ] && ! grep -q 'Qwen3-ASR-1.7B' "$CONFIG" \
+        && die "$CONFIG exists without the 1.7B model; add the [profiles.en] table from
+$REPO_DIR/mac/model-1.7b.toml to it (or move the file away) and re-run"
+    return 0
 }
 
 check_mac() {
@@ -105,6 +115,9 @@ install_dictate() {
     if [ ! -f "$CONFIG" ]; then
         mkdir -p "$(dirname "$CONFIG")"
         cp "$REPO_DIR/mac/config.toml" "$CONFIG"
+        if [ "$MODEL" = 1.7b ]; then
+            cat "$REPO_DIR/mac/model-1.7b.toml" >>"$CONFIG"
+        fi
         echo "Config written to $CONFIG"
     else
         echo "Keeping your config at $CONFIG"
@@ -112,7 +125,9 @@ install_dictate() {
 }
 
 self_test() {
-    step "Self-test (the first run downloads the speech model, about 1 GB)"
+    local size="about 1 GB"
+    [ "$MODEL" = 1.7b ] && size="about 2.5 GB"
+    step "Self-test (the first run downloads the speech model, $size)"
     say -o "$TMP/test.aiff" "Testing dictation, one two three." || die "say failed"
     afconvert -f WAVE -d LEI16@16000 -c 1 "$TMP/test.aiff" "$TMP/test.wav" \
         || die "afconvert failed"
@@ -230,21 +245,29 @@ uninstall() {
     echo "unless you changed it) and the config itself ($CONFIG)."
     echo "Also left, to delete by hand if nothing else uses them:"
     echo "  the two shortcuts, in the Shortcuts app"
-    echo "  the speech model (~1 GB): ~/.cache/huggingface/hub/models--ggml-org--Qwen3-ASR-0.6B-GGUF"
+    echo "  the speech model (1 or 2.5 GB): ~/.cache/huggingface/hub/models--ggml-org--Qwen3-ASR-*-GGUF"
     echo "  uv's Python and cache (~/.local/share/uv, ~/.cache/uv)"
     echo "  the line adding ~/.local/bin to PATH in your shell profile (e.g. ~/.zshenv)"
 }
 
 main() {
-    local shortcuts=1 arg
-    for arg in "$@"; do
-        case $arg in
+    local shortcuts=1
+    while [ $# -gt 0 ]; do
+        case $1 in
             --no-shortcuts) shortcuts=0 ;;
             --uninstall) uninstall; return ;;
-            *) die "unknown option $arg" ;;
+            --model)
+                [ $# -ge 2 ] || die "--model needs 0.6b or 1.7b"
+                MODEL=$2
+                shift
+                ;;
+            *) die "unknown option $1" ;;
         esac
+        shift
     done
+    case $MODEL in 0.6b | 1.7b) ;; *) die "--model must be 0.6b or 1.7b" ;; esac
     check_mac
+    check_model
     install_uv
     install_llama
     install_dictate
