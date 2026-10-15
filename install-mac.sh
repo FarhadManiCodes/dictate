@@ -10,8 +10,10 @@ set -euo pipefail
 # Pinned downloads, checked against these sha256 sums.
 UV_VERSION=0.12.19
 UV_SHA256=a9a8df1eedeb192f2e47e40e2faabfb387db4b850209118786d42f89dde3e0ba
-LLAMA_BUILD=b11193  # libllama 0.5.0, as tested on Linux
-LLAMA_SHA256=d95b9af91fcf519db2c9fba9068ba75d4e858df35c8e6a08bec3e10055bb4fe2
+# b10734 or later: M5-generation Macs fail to load a model before it. b11612 also has the fix
+# for a Metal matmul that goes wrong past 2 GB of weights (the 1.7B model is 2.2 GB).
+LLAMA_BUILD=b11612  # libllama 0.6.0, as tested on Linux
+LLAMA_SHA256=f54afc174f3b0fd01d520179aaf21caa37e4f11396015f304407a95feb5042ae
 
 REPO_DIR=$(cd -P -- "$(dirname "$0")" >/dev/null && pwd)
 BIN=$HOME/.local/bin
