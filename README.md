@@ -28,5 +28,6 @@ checks itself on generated speech, and sets up two Shortcuts (toggle and cancel)
 hotkeys. `bash install-mac.sh --uninstall` removes it again, keeping history and config.
 `--model 1.7b` installs the larger Qwen3-ASR 1.7B (2.5 GB) instead of the 0.6B (1 GB), only
 into a new config; it hears general speech better but follows hotwords less.
+Step-by-step instructions for someone who doesn't use the terminal: `mac/README.md`.
 
 See `dictation_app_strategy.md` for the design and the model benchmark.
