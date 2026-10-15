@@ -290,3 +290,14 @@ def test_bench_engines_without_their_group_say_how_to_get_it(monkeypatch, tmp_pa
     )
     with pytest.raises(config.ConfigError, match="--group bench"):
         cli.load_config("cpu")
+
+
+def test_the_mac_1_7b_snippet_makes_a_pinned_profile(tmp_path):
+    mac = Path(__file__).parent.parent / "mac"
+    path = tmp_path / "config.toml"
+    path.write_text((mac / "config.toml").read_text() + (mac / "model-1.7b.toml").read_text())
+    en = config.load(path).profiles["en"]
+    assert en["file"] == "Qwen3-ASR-1.7B-Q8_0.gguf"
+    assert en["mmproj"] == "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
+    assert {"revision", "sha256", "mmproj_sha256"} <= set(en)
+    assert en["engine"] == "llama-cpp"
