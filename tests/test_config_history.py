@@ -311,3 +311,19 @@ def test_llama_cpp_profiles_hold_the_output_to_english_unless_told_otherwise(tmp
     assert en["language"] == "auto"
     assert en["file"] == config.DEFAULT_PROFILES["en"]["file"]  # the rest stays pinned
     assert "language" in engines.ENGINE_OPTIONS["llama-cpp"]
+
+
+def test_a_profiles_language_reaches_the_engine_only_where_it_is_set(monkeypatch):
+    from dictate import cli
+
+    seen = {}
+    monkeypatch.setattr(engines, "load", lambda engine, **options: seen.update({engine: options}))
+    cfg = config.Config()
+    cfg.profiles["fa"] = {"engine": "llama-cpp", "model": "m", "file": "f", "mmproj": "p"}
+    cfg.profiles["fa2"] = {**cfg.profiles["fa"], "language": "Persian"}
+    cli.load_engine(cfg, "en")
+    assert seen["llama-cpp"]["language"] == "English"
+    cli.load_engine(cfg, "fa")
+    assert "language" not in seen["llama-cpp"]  # the engine's own default: auto
+    cli.load_engine(cfg, "fa2")
+    assert seen["llama-cpp"]["language"] == "Persian"

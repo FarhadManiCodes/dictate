@@ -1,4 +1,5 @@
 import contextlib
+import inspect
 import io
 import itertools
 import json
@@ -31,7 +32,10 @@ def engine_answering(monkeypatch, content, finish="stop", language="English"):
 
     def urlopen(request, timeout):
         sent.append(json.loads(request.data))
-        choice = {"message": {"content": next(answers)}, "finish_reason": finish}
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        choice = {"message": {"content": answer}, "finish_reason": finish}
         return FakeResponse(json.dumps({"choices": [choice]}).encode())
 
     monkeypatch.setattr(llama_cpp.urllib.request, "urlopen", urlopen)
@@ -82,6 +86,42 @@ def test_the_label_is_compared_ignoring_case_and_spaces(monkeypatch, label):
     assert len(sent) == 1
 
 
+def test_a_failed_retry_keeps_the_first_answer(monkeypatch):
+    first = "language Finnish<asr_text>Siitä hoidit."
+    engine, sent = engine_answering(monkeypatch, [first, OSError("connection reset")])
+    assert engine._transcribe(AUDIO) == "Siitä hoidit."
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("body", [b"not json", b"{}", b'{"choices": []}', b'{"choices": [{}]}'])
+def test_a_malformed_answer_is_a_clear_error_and_a_failed_retry_keeps_the_first(monkeypatch, body):
+    engine, sent = engine_answering(monkeypatch, "language Finnish<asr_text>Siitä hoidit.")
+    real = llama_cpp.urllib.request.urlopen
+    calls = []
+
+    def urlopen(request, timeout):
+        calls.append(request)
+        return real(request, timeout) if len(calls) == 1 else FakeResponse(body)
+
+    monkeypatch.setattr(llama_cpp.urllib.request, "urlopen", urlopen)
+    assert engine._transcribe(AUDIO) == "Siitä hoidit."
+    with pytest.raises(RuntimeError, match="unexpected answer"):
+        engine._ask(AUDIO)  # the same body as a first answer
+    assert len(sent) == 1
+
+
+def test_only_the_default_profile_is_held_to_english():
+    # A custom llama-cpp profile without a language keeps the model's own choice.
+    default = inspect.signature(llama_cpp.LlamaCppEngine).parameters["language"].default
+    assert default == "auto"
+
+
+def test_a_failed_first_answer_is_still_an_error(monkeypatch):
+    engine, _ = engine_answering(monkeypatch, [OSError("connection reset")])
+    with pytest.raises(RuntimeError, match="request failed"):
+        engine._transcribe(AUDIO)
+
+
 def test_the_retry_fixes_the_language_and_keeps_everything_else(monkeypatch):
     engine, sent = engine_answering(
         monkeypatch, ["language Finnish<asr_text>Siitä hoidit.", "language English<asr_text>x"]
@@ -114,7 +154,15 @@ def test_auto_lets_the_model_name_its_language(monkeypatch):
 
 @pytest.mark.parametrize(
     ("setting", "expected"),
-    [("English", "English"), (" Persian ", "Persian"), ("auto", None), ("AUTO", None), ("", None)],
+    [
+        ("English", "English"),
+        (" Persian ", "Persian"),
+        ("english", "English"),
+        ("PERSIAN", "Persian"),
+        ("auto", None),
+        ("AUTO", None),
+        ("", None),
+    ],
 )
 def test_the_language_setting(setting, expected):
     assert llama_cpp.LlamaCppEngine._normalize_language(setting) == expected

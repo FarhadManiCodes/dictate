@@ -45,7 +45,9 @@ NO_SPEECH = "none"
 def _parse(content: str) -> tuple[str | None, str]:
     """The language Qwen3-ASR named (lowercase; None if it named none) and the text after it."""
     named = PREFIX.match(content)
-    return (named.group(1).strip().lower() if named else None), PREFIX.sub("", content).strip()
+    if named is None:
+        return None, content.strip()
+    return named.group(1).strip().lower(), content[named.end() :].strip()
 
 
 def _free_port() -> int:
@@ -95,7 +97,7 @@ class LlamaCppEngine:
         mmproj_sha256: str | None = None,
         hotwords: str = "",
         vad: str = "on",
-        language: str = "English",
+        language: str = "auto",
     ):
         if vad not in ("on", "off"):
             raise ValueError(f"vad must be 'on' or 'off', not {vad!r}")
@@ -138,7 +140,7 @@ class LlamaCppEngine:
     def _normalize_language(language: str) -> str | None:
         """The language to hold the output to, or None for "auto" (the model's own choice)."""
         language = language.strip()
-        return None if language.lower() in ("", "auto") else language
+        return None if language.lower() in ("", "auto") else language.title()
 
     def _url(self, path: str) -> str:
         return f"http://127.0.0.1:{self._port}{path}"
@@ -183,21 +185,29 @@ class LlamaCppEngine:
         try:
             with urllib.request.urlopen(request, timeout=120) as r:
                 choice = json.load(r)["choices"][0]
+                content, finish = (
+                    choice["message"].get("content") or "",
+                    choice.get("finish_reason"),
+                )
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")
             raise RuntimeError(f"llama-server: {exc} {detail}") from None
         except OSError as exc:  # connection reset, timeout: the server, not the input
             raise RuntimeError(f"llama-server request failed: {exc}") from None
-        if choice.get("finish_reason") == "length":
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise RuntimeError(f"llama-server sent an unexpected answer: {exc!r}") from None
+        if finish == "length":
             raise RuntimeError("llama-server hit the output limit; transcript would be truncated")
-        return choice["message"].get("content") or ""
+        return content
 
     def _transcribe(self, audio: np.ndarray) -> str:
         label, text = _parse(self._ask(audio))
         # Only text in the wrong language is asked again: where the model heard nothing
         # (no text, or "None"), forcing a language would make it invent words.
         if self._language and text and label not in (None, NO_SPEECH, self._language.lower()):
-            _, text = _parse(self._ask(audio, f"language {self._language}<asr_text>"))
+            # The retry is an improvement; if it fails the first answer stands.
+            with contextlib.suppress(RuntimeError):
+                _, text = _parse(self._ask(audio, f"language {self._language}<asr_text>"))
         return text
 
     def transcribe(self, wav_path: Path) -> str:
