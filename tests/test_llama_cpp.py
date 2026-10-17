@@ -1,5 +1,6 @@
 import contextlib
 import io
+import itertools
 import json
 import os
 import signal
@@ -20,18 +21,23 @@ class FakeResponse(io.BytesIO):
         return False
 
 
-def engine_answering(monkeypatch, content, finish="stop"):
-    """An engine whose server is replaced by a canned chat-completion answer."""
+def engine_answering(monkeypatch, content, finish="stop", language="English"):
+    """An engine whose server is replaced by canned chat-completion answers.
+
+    `content` is one answer for every request, or a list: one answer per request in turn.
+    """
     sent = []
+    answers = iter(content) if isinstance(content, list) else itertools.repeat(content)
 
     def urlopen(request, timeout):
         sent.append(json.loads(request.data))
-        choice = {"message": {"content": content}, "finish_reason": finish}
+        choice = {"message": {"content": next(answers)}, "finish_reason": finish}
         return FakeResponse(json.dumps({"choices": [choice]}).encode())
 
     monkeypatch.setattr(llama_cpp.urllib.request, "urlopen", urlopen)
     engine = llama_cpp.LlamaCppEngine.__new__(llama_cpp.LlamaCppEngine)
     engine._port, engine._key, engine._hotwords = 1, "k", "papis"
+    engine._language = language
     return engine, sent
 
 
@@ -48,6 +54,70 @@ def engine_answering(monkeypatch, content, finish="stop"):
 def test_language_prefix_is_stripped(monkeypatch, content, expected):
     engine, _ = engine_answering(monkeypatch, content)
     assert engine._transcribe(np.zeros(16000, dtype=np.float32)) == expected
+
+
+AUDIO = np.zeros(16000, dtype=np.float32)
+
+
+def test_a_segment_in_the_right_language_is_asked_once(monkeypatch):
+    engine, sent = engine_answering(monkeypatch, "language English<asr_text>Hello.")
+    assert engine._transcribe(AUDIO) == "Hello."
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("label", ["Finnish", "Chinese"])
+def test_a_segment_named_as_another_language_is_asked_again_in_the_set_one(monkeypatch, label):
+    first = f"language {label}<asr_text>哭出哭出点儿。"
+    engine, sent = engine_answering(
+        monkeypatch, [first, "language English<asr_text>See how it did."]
+    )
+    assert engine._transcribe(AUDIO) == "See how it did."
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("label", ["english", "English ", "ENGLISH"])
+def test_the_label_is_compared_ignoring_case_and_spaces(monkeypatch, label):
+    engine, sent = engine_answering(monkeypatch, f"language {label}<asr_text>Hello.")
+    assert engine._transcribe(AUDIO) == "Hello."
+    assert len(sent) == 1
+
+
+def test_the_retry_fixes_the_language_and_keeps_everything_else(monkeypatch):
+    engine, sent = engine_answering(
+        monkeypatch, ["language Finnish<asr_text>Siitä hoidit.", "language English<asr_text>x"]
+    )
+    engine._transcribe(AUDIO)
+    first, retry = sent
+    assert retry["messages"][:-1] == first["messages"]  # hotwords and the audio are the same
+    assert retry["messages"][-1] == {"role": "assistant", "content": "language English<asr_text>"}
+    assert retry["max_tokens"] == first["max_tokens"]
+
+
+def test_a_segment_without_speech_stays_empty_and_is_not_asked_again(monkeypatch):
+    engine, sent = engine_answering(monkeypatch, "language None<asr_text>")
+    assert engine._transcribe(AUDIO) == ""
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("content", ["language Finnish<asr_text>", "language Chinese<asr_text>  "])
+def test_a_wrong_language_with_no_text_is_not_asked_again(monkeypatch, content):
+    engine, sent = engine_answering(monkeypatch, content)
+    assert engine._transcribe(AUDIO) == ""
+    assert len(sent) == 1
+
+
+def test_auto_lets_the_model_name_its_language(monkeypatch):
+    engine, sent = engine_answering(monkeypatch, "language Chinese<asr_text>你好。", language=None)
+    assert engine._transcribe(AUDIO) == "你好。"
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "expected"),
+    [("English", "English"), (" Persian ", "Persian"), ("auto", None), ("AUTO", None), ("", None)],
+)
+def test_the_language_setting(setting, expected):
+    assert llama_cpp.LlamaCppEngine._normalize_language(setting) == expected
 
 
 def test_hotwords_go_in_the_system_prompt(monkeypatch):

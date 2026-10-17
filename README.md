@@ -22,6 +22,11 @@ hotwords = ["papis", "papis-ask", "niche"]   # recognition context (default prof
 
 A profile-level `hotwords = ""` turns hotwords off for that profile.
 
+The default profile holds the output to English: a segment the model labels as another language
+(a foreign word in an English sentence can do it) is asked again with English fixed. Silence stays
+empty. `language = "auto"` in `[profiles.en]` turns that off; a language name such as `"Persian"`
+changes it.
+
 **macOS (Apple Silicon, 14+):** copy this folder to the Mac and run `bash install-mac.sh`.
 No Homebrew or sudo: it installs uv, llama.cpp (Metal) and `dictate` under your home folder,
 checks itself on generated speech, and sets up two Shortcuts (toggle and cancel) for the

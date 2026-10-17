@@ -77,6 +77,7 @@ ENGINE_OPTIONS: dict[str, set[str]] = {
         "mmproj_sha256",
         "hotwords",
         "vad",
+        "language",
     },
 }
 REQUIRED_OPTIONS: dict[str, set[str]] = {

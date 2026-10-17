@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from dictate import config, history
+from dictate import config, engines, history
 
 
 def test_missing_config_gives_defaults(tmp_path):
@@ -301,3 +301,13 @@ def test_the_mac_1_7b_snippet_makes_a_pinned_profile(tmp_path):
     assert en["mmproj"] == "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
     assert {"revision", "sha256", "mmproj_sha256"} <= set(en)
     assert en["engine"] == "llama-cpp"
+
+
+def test_llama_cpp_profiles_hold_the_output_to_english_unless_told_otherwise(tmp_path):
+    assert config.DEFAULT_PROFILES["en"]["language"] == "English"
+    path = tmp_path / "config.toml"
+    path.write_text('[profiles.en]\nlanguage = "auto"\n')
+    en = config.load(path).profiles["en"]
+    assert en["language"] == "auto"
+    assert en["file"] == config.DEFAULT_PROFILES["en"]["file"]  # the rest stays pinned
+    assert "language" in engines.ENGINE_OPTIONS["llama-cpp"]
