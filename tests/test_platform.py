@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -328,3 +329,92 @@ def test_the_installer_runs_when_bash_reads_it_from_stdin():
     )  # fmt: skip
     assert run.returncode == 1
     assert "--model must be" in run.stderr
+
+
+def run_uninstall(home, *, uv=None, link="own", tool_dir=None, make_tools=True):
+    """Run the installer's uninstall() against a throwaway home folder.
+
+    `uv` is None (no private uv) or the exit status of a stub uv that removes nothing.
+    `link` is what ~/.local/bin/dictate is: a link into the tool folder ("own"), the same
+    link spelled differently ("dotted"), a link elsewhere ("foreign"), a plain file ("file")
+    or nothing ("none").
+    """
+    (home / ".local/share/dictate-app/uv").mkdir(parents=True)
+    (home / "Library/Caches/dictate").mkdir(parents=True)
+    tools = tool_dir or home / ".local/share/uv/tools/dictate"
+    if make_tools:
+        (tools / "bin").mkdir(parents=True)
+        (tools / "bin/dictate").write_text("x")
+    bin_dir = home / ".local/bin"
+    bin_dir.mkdir(parents=True)
+    other = home / "elsewhere"
+    other.write_text("x")
+    mine = tools / "bin/dictate"
+    kinds = {"own": mine, "dotted": f"{tools}/./bin/dictate", "foreign": other}
+    if link in kinds:
+        (bin_dir / "dictate").symlink_to(kinds[link])
+    elif link == "file":
+        (bin_dir / "dictate").write_text("my own script")
+    log = home / "uv.log"
+    if uv is not None:
+        stub = home / ".local/share/dictate-app/uv/uv"
+        stub.write_text(f'#!/bin/sh\necho "$*" >> {log}\nexit {uv}\n')
+        stub.chmod(0o755)
+    env = {**os.environ, "HOME": str(home), "INSTALL_MAC_SOURCE_ONLY": "1"}
+    env.pop("XDG_DATA_HOME", None)
+    env.pop("UV_TOOL_DIR", None)
+    if tool_dir:
+        env["UV_TOOL_DIR"] = str(tool_dir.parent)
+    run = subprocess.run(
+        ["/bin/bash", "-c", 'source "$1"; uninstall', "_", str(INSTALLER)],
+        capture_output=True, text=True, env=env,
+    )  # fmt: skip
+    return run, tools, bin_dir / "dictate", log
+
+
+def test_uninstall_asks_uv_to_remove_the_tool_and_does_nothing_by_hand(tmp_path):
+    run, tools, link, log = run_uninstall(tmp_path, uv=0)
+    assert run.returncode == 0
+    assert log.read_text().strip() == "tool uninstall dictate"
+    assert tools.exists() and link.is_symlink()  # the stub uv removed nothing; neither did we
+    assert not (tmp_path / ".local/share/dictate-app").exists()
+    assert not (tmp_path / "Library/Caches/dictate").exists()
+
+
+@pytest.mark.parametrize("uv", [None, 1])  # no private uv, or one that fails
+def test_uninstall_removes_the_tool_and_its_link_when_uv_cannot(tmp_path, uv):
+    run, tools, link, _ = run_uninstall(tmp_path, uv=uv)
+    assert run.returncode == 0
+    assert not tools.exists()
+    assert not link.is_symlink()
+    assert not (tmp_path / ".local/share/dictate-app").exists()
+    assert not (tmp_path / "Library/Caches/dictate").exists()
+
+
+def test_uninstall_recognises_its_link_however_the_path_is_spelled(tmp_path):
+    _, tools, link, _ = run_uninstall(tmp_path, link="dotted")
+    assert not tools.exists()
+    assert not link.is_symlink()
+
+
+@pytest.mark.parametrize("link", ["file", "foreign"])
+def test_uninstall_keeps_a_dictate_that_is_not_ours(tmp_path, link):
+    _, tools, bin_dictate, _ = run_uninstall(tmp_path, link=link)
+    assert not tools.exists()
+    assert bin_dictate.exists() or bin_dictate.is_symlink()
+
+
+def test_uninstall_without_uv_follows_uv_tool_dir(tmp_path):
+    custom = tmp_path / "mytools" / "dictate"
+    _, tools, link, _ = run_uninstall(tmp_path, tool_dir=custom)
+    assert tools == custom
+    assert not custom.exists()
+    assert not link.is_symlink()
+
+
+@pytest.mark.parametrize("make_tools", [True, False])
+def test_uninstall_copes_with_a_missing_link_and_a_missing_tool_folder(tmp_path, make_tools):
+    run, tools, _, _ = run_uninstall(tmp_path, link="none", make_tools=make_tools)
+    assert run.returncode == 0
+    assert not tools.exists()
+    assert not (tmp_path / ".local/share/dictate-app").exists()

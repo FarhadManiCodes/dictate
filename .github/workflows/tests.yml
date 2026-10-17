@@ -33,7 +33,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      # The uv the Mac installer pins (install-mac.sh), so this job tests what she gets; the
+      # linux job uses the latest uv.
+      - id: uv
+        run: |
+          version=$(sed -n 's/^UV_VERSION=//p' install-mac.sh)
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "bad UV_VERSION: '$version'"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: ${{ steps.uv.outputs.version }}
       - run: uv sync --group bench
       - run: uv run pytest -q
 

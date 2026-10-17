@@ -11,8 +11,8 @@
 set -euo pipefail
 
 # Pinned downloads, checked against these sha256 sums.
-UV_VERSION=0.12.19
-UV_SHA256=a9a8df1eedeb192f2e47e40e2faabfb387db4b850209118786d42f89dde3e0ba
+UV_VERSION=0.13.1
+UV_SHA256=cfe454573412ff7380d15fc7dae5997ab53ffce72fce0a78e91ddbc84001acd2
 # b10734 or later: M5-generation Macs fail to load a model before it. b11612 also has the fix
 # for a Metal matmul that goes wrong past 2 GB of weights (the 1.7B model is 2.2 GB).
 LLAMA_BUILD=b11612  # libllama 0.6.0, as tested on Linux
@@ -51,7 +51,8 @@ check_mac() {
 }
 
 install_uv() {
-    # Our own pinned uv, kept apart, so a uv she may already have can't change anything.
+    # Our own pinned uv binary, kept apart: a uv she already has is never used or changed. (The tool
+    # and Python folders are uv's shared defaults, so a uv she installs later can see them.)
     if [ -x "$UV" ] && [ "$("$UV" --version | cut -d' ' -f2)" = "$UV_VERSION" ]; then
         return
     fi
@@ -274,11 +275,24 @@ EOF
     echo "run 'dictate history' in Terminal to list the latest."
 }
 
+physical() {  # a folder's real path, or nothing if it doesn't exist
+    (cd "$1" 2>/dev/null && pwd -P) || true
+}
+
 uninstall() {
-    if [ -x "$UV" ]; then
-        "$UV" tool uninstall dictate || true
+    # uv missing or failing: remove what it installed ourselves.
+    if [ ! -x "$UV" ] || ! "$UV" tool uninstall dictate; then
+        local tools=${UV_TOOL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/uv/tools}/dictate
+        local target
+        target=$(readlink "$BIN/dictate" 2>/dev/null || true)
+        # Only a link into our tool folder, however the path is spelled.
+        if [ -n "$target" ] && [ -n "$(physical "$tools")" ] \
+            && [ "$(physical "$(dirname "$target")/..")" = "$(physical "$tools")" ]; then
+            rm -f "$BIN/dictate"
+        fi
+        rm -rf "$tools"
     fi
-    rm -rf "$APP"
+    rm -rf "$APP" "$HOME/Library/Caches/dictate"
     if [ -e "$BIN/llama-server" ] && grep -q "$WRAPPER_MARK" "$BIN/llama-server"; then
         rm -f "$BIN/llama-server"
     fi
