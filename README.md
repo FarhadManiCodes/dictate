@@ -26,8 +26,8 @@ A profile-level `hotwords = ""` turns hotwords off for that profile.
 No Homebrew or sudo: it installs uv, llama.cpp (Metal) and `dictate` under your home folder,
 checks itself on generated speech, and sets up two Shortcuts (toggle and cancel) for the
 hotkeys. `bash install-mac.sh --uninstall` removes it again, keeping history and config.
-`--model 1.7b` installs the larger Qwen3-ASR 1.7B (2.5 GB) instead of the 0.6B (1 GB), only
-into a new config; it hears general speech better but follows hotwords less.
+`--model 1.7b` installs the larger Qwen3-ASR 1.7B (2.5 GB) instead of the 0.6B (1 GB). An
+existing config gets the model added and its old copy kept as `config-before-1.7b.toml`.
 Step-by-step instructions for someone who doesn't use the terminal: `mac/README.md`.
 
 See `dictation_app_strategy.md` for the design and the model benchmark.

@@ -1,9 +1,11 @@
 #!/bin/bash
 # Install dictate on an Apple Silicon Mac: no Homebrew, no sudo, everything under ~/.
-# Safe to re-run; it updates in place and never overwrites an existing config.
+# Safe to re-run; it updates in place and keeps an existing config (--model 1.7b adds to it).
 #
 #   bash install-mac.sh                 install or update
-#   bash install-mac.sh --model 1.7b    the larger speech model (2.5 GB) instead of 0.6B (1 GB)
+#   bash install-mac.sh --model 1.7b    the larger speech model (2.5 GB) instead of 0.6B (1 GB);
+#                                       an existing config gets the model added, its old
+#                                       copy kept as config-before-1.7b.toml
 #   bash install-mac.sh --no-shortcuts  skip creating the Shortcuts (CI)
 #   bash install-mac.sh --uninstall     remove it, keeping history and config
 set -euo pipefail
@@ -37,14 +39,6 @@ trap 'rm -rf "$TMP"' EXIT
 download() {  # url sha256 destination
     curl -fsSL --retry 3 -o "$3" "$1" || die "could not download $1"
     echo "$2  $3" | shasum -a 256 -c - >/dev/null || die "checksum mismatch for $1"
-}
-
-check_model() {
-    # A config of hers is never edited, so the larger model can only go into a new one.
-    [ "$MODEL" = 1.7b ] && [ -f "$CONFIG" ] && ! grep -q 'Qwen3-ASR-1.7B' "$CONFIG" \
-        && die "$CONFIG exists without the 1.7B model; add the [profiles.en] table from
-$REPO_DIR/mac/model-1.7b.toml to it (or move the file away) and re-run"
-    return 0
 }
 
 check_mac() {
@@ -102,6 +96,62 @@ install_llama() {
     chmod +x "$BIN/llama-server"
 }
 
+config_model() {  # what a config says about the en profile: 1.7b, other, none or invalid:<why>
+    "${PYTHON:-$("$UV" tool dir)/dictate/bin/python}" -I -c '
+import sys, tomllib
+
+try:
+    with open(sys.argv[1], "rb") as f:
+        profiles = tomllib.load(f).get("profiles", {})
+except (OSError, ValueError) as exc:  # unreadable, bad TOML or not UTF-8
+    sys.exit(print(f"invalid:{exc}"))
+en = profiles.get("en") if isinstance(profiles, dict) else None
+chosen = str(en.get("file", "")) if isinstance(en, dict) else ""
+print("none" if en is None else "1.7b" if "Qwen3-ASR-1.7B" in chosen else "other")
+' "$1"
+}
+
+add_model() {
+    local new=$TMP/config.toml backup=${CONFIG%.toml}-before-1.7b.toml n=1
+    { cat "$CONFIG"; echo; cat "$REPO_DIR/mac/model-1.7b.toml"; } >"$new"
+    [ "$(config_model "$new")" = 1.7b ] \
+        || die "adding the 1.7B model to $CONFIG did not work, so it is unchanged; add the
+[profiles.en] table from $REPO_DIR/mac/model-1.7b.toml to it by hand"
+    while [ -e "$backup" ]; do  # an earlier copy is never overwritten
+        n=$((n + 1))
+        backup=${CONFIG%.toml}-before-1.7b-$n.toml
+    done
+    cp "$CONFIG" "$backup"
+    cp "$new" "$CONFIG"
+    echo "Added the 1.7B model to $CONFIG (the old one is kept as $backup)"
+}
+
+write_config() {
+    if [ ! -f "$CONFIG" ]; then
+        mkdir -p "$(dirname "$CONFIG")"
+        cp "$REPO_DIR/mac/config.toml" "$CONFIG"
+        if [ "$MODEL" = 1.7b ]; then
+            cat "$REPO_DIR/mac/model-1.7b.toml" >>"$CONFIG"
+        fi
+        echo "Config written to $CONFIG"
+        return
+    fi
+    if [ "$MODEL" != 1.7b ]; then
+        echo "Keeping your config at $CONFIG"
+        return
+    fi
+    local state
+    state=$(config_model "$CONFIG") \
+        || die "could not run the Python of the dictate install to read $CONFIG"
+    case $state in
+        none) add_model ;;
+        1.7b) echo "Keeping your config at $CONFIG" ;;
+        invalid:*) die "$CONFIG can't be read (${state#invalid:}); fix it and re-run" ;;
+        *) die "$CONFIG already has its own [profiles.en]; replace it with the one in
+$REPO_DIR/mac/model-1.7b.toml and re-run" ;;
+    esac
+}
+
 install_dictate() {
     step "Installing dictate"
     # The tested versions from uv.lock, on uv's own Python (never a Homebrew or Xcode one).
@@ -112,16 +162,7 @@ install_dictate() {
     PATH="$BIN:$PATH" "$UV" tool install --force --reinstall-package dictate --managed-python --python 3.14 \
         --compile-bytecode -c "$TMP/constraints.txt" "$REPO_DIR"
     "$UV" tool update-shell >/dev/null 2>&1 || true  # puts ~/.local/bin on PATH for Terminal
-    if [ ! -f "$CONFIG" ]; then
-        mkdir -p "$(dirname "$CONFIG")"
-        cp "$REPO_DIR/mac/config.toml" "$CONFIG"
-        if [ "$MODEL" = 1.7b ]; then
-            cat "$REPO_DIR/mac/model-1.7b.toml" >>"$CONFIG"
-        fi
-        echo "Config written to $CONFIG"
-    else
-        echo "Keeping your config at $CONFIG"
-    fi
+    write_config
 }
 
 self_test() {
@@ -220,12 +261,12 @@ Done. A few clicks are left (once only):
       Dictate:           export PATH="$HOME/.local/bin:$PATH"; exec dictate toggle
       Cancel Dictation:  export PATH="$HOME/.local/bin:$PATH"; exec dictate cancel
  3. In Shortcuts, open each one, click (i) > "Add Keyboard Shortcut":
-      Dictate: Control-Option-D    Cancel Dictation: Control-Option-.
+      Dictate: Option-D    Cancel Dictation: Option-Escape
  4. System Settings > Notifications: allow notifications for the app that just showed
     "Dictation is installed" (probably Script Editor), so you see "Recording…" and "Copied".
- 5. Press Control-Option-D: macOS asks for the Microphone. Click Allow, then try again.
+ 5. Press Option-D: macOS asks for the Microphone. Click Allow, then try again.
 
-Use: Control-Option-D, speak, Control-Option-D again, then Command-V to paste.
+Use: Option-D, speak, Option-D again, then Command-V to paste.
 EOF
     echo "Every dictation is kept in the history_dir set in $CONFIG"
     echo "($SHARE unless you changed it; in Finder: your home folder), one folder"
@@ -267,7 +308,6 @@ main() {
     done
     case $MODEL in 0.6b | 1.7b) ;; *) die "--model must be 0.6b or 1.7b" ;; esac
     check_mac
-    check_model
     install_uv
     install_llama
     install_dictate
@@ -280,4 +320,4 @@ main() {
     finish
 }
 
-main "$@"
+[ -n "${INSTALL_MAC_SOURCE_ONLY:-}" ] || main "$@"  # the tests set it to only define the functions

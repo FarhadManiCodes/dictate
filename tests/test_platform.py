@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from dictate import config as cfg
 from dictate import desktop, session
 
 
@@ -112,3 +113,218 @@ def test_the_mac_installer_rejects_bad_options(args):
     run = subprocess.run(["/bin/bash", str(script), *args], capture_output=True, text=True)
     assert run.returncode == 1
     assert "error:" in run.stderr
+
+
+INSTALLER = Path(__file__).parent.parent / "install-mac.sh"
+RC6_CONFIG = (
+    'hotwords = ["digipolitical", "Foucault"]\n\n[replacements]\n"coin board" = "coined word"'
+)
+BIG = "Qwen3-ASR-1.7B-Q8_0.gguf"
+
+
+def installer_step(step, config, model):
+    """Run one function of install-mac.sh against `config`, as the installer does."""
+    setup = 'INSTALL_MAC_SOURCE_ONLY=1; source "$1"; CONFIG=$2; REPO_DIR=$3; MODEL=$4; PYTHON=$5'
+    script = f"{setup}; {step}"
+    args = ["/bin/bash", "-c", script, "_", str(INSTALLER), str(config), str(INSTALLER.parent)]
+    return subprocess.run([*args, model, sys.executable], capture_output=True, text=True)
+
+
+def test_the_installer_adds_1_7b_to_an_existing_config_and_keeps_a_copy(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(RC6_CONFIG)  # no trailing newline, as a hand edit may leave it
+    for _ in range(2):  # the second run changes nothing
+        assert installer_step("write_config", config, "1.7b").returncode == 0
+    loaded = cfg.load(config)
+    assert loaded.hotwords == ["digipolitical", "Foucault"]
+    assert loaded.replacements == {"coin board": "coined word"}
+    assert loaded.profiles["en"]["file"] == BIG
+    assert config.read_text().splitlines().count("[profiles.en]") == 1
+    assert (tmp_path / "config-before-1.7b.toml").read_text() == RC6_CONFIG
+
+
+def test_the_installer_leaves_a_config_alone_without_the_1_7b_option(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(RC6_CONFIG)
+    run = installer_step("write_config", config, "0.6b")
+    assert run.returncode == 0
+    assert "Keeping your config" in run.stdout
+    assert config.read_text() == RC6_CONFIG
+    assert list(tmp_path.iterdir()) == [config]
+
+
+def test_a_new_config_with_1_7b_needs_no_copy(tmp_path):
+    config = tmp_path / "dictate" / "config.toml"
+    assert installer_step("write_config", config, "1.7b").returncode == 0
+    assert cfg.load(config).profiles["en"]["file"] == BIG
+    assert list(config.parent.iterdir()) == [config]
+
+
+def with_profile(profile):
+    """A config with `profile` added: tables go last, top-level keys before the first table."""
+    if profile.lstrip().startswith("["):
+        return f"{RC6_CONFIG}\n\n{profile}"
+    return f"{profile}{RC6_CONFIG}"
+
+
+OTHER_MODEL = [
+    '[profiles.en]\nfile = "other.gguf"\n',
+    '  [profiles.en]\nfile = "other.gguf"\n',
+    '[ profiles.en ]\nfile = "other.gguf"\n',
+    '[profiles."en"]\nfile = "other.gguf"\n',
+    "[profiles.'en']\nfile = 'other.gguf'\n",
+    'profiles.en.file = "other.gguf"\n',
+    'profiles = { en = { file = "other.gguf" } }\n',
+    '[profiles]\nen = { file = "other.gguf" }\n',
+]
+
+
+@pytest.mark.parametrize("profile", OTHER_MODEL)
+def test_any_spelling_of_another_en_profile_stops_the_installer(tmp_path, profile):
+    config = tmp_path / "config.toml"
+    text = with_profile(profile)
+    config.write_text(text)
+    run = installer_step("write_config", config, "1.7b")
+    assert run.returncode == 1
+    assert "already has its own [profiles.en]" in run.stderr
+    assert config.read_text() == text
+    assert list(tmp_path.iterdir()) == [config]
+
+
+def big(quote='"', key="file"):
+    return f"[profiles.en]\n{key} = {quote}{BIG}{quote}\n"
+
+
+HAS_1_7B = [
+    big(),
+    big("'"),
+    big('"""'),
+    big("'''"),
+    big(key='"file"'),
+    f'profiles.en.file = "{BIG}"\n',
+    f'profiles = {{ en = {{ file = "{BIG}" }} }}\n',
+    f'[profiles.en]\nmodel = "ggml-org/Qwen3-ASR-1.7B-GGUF"\nfile = "{BIG}"\n',
+]
+
+
+@pytest.mark.parametrize("profile", HAS_1_7B)
+def test_any_spelling_of_the_1_7b_profile_is_recognized(tmp_path, profile):
+    config = tmp_path / "config.toml"
+    text = with_profile(profile)
+    config.write_text(text)
+    run = installer_step("write_config", config, "1.7b")
+    assert run.returncode == 0
+    assert "Keeping your config" in run.stdout
+    assert config.read_text() == text
+    assert list(tmp_path.iterdir()) == [config]
+
+
+@pytest.mark.parametrize(
+    "profiles",
+    [
+        '[profiles.cpu]\nengine = "onnx-asr"\nmodel = "m"\n',
+        '[profiles]\ncpu = { engine = "onnx-asr", model = "m" }\n',
+        f'[profiles.big]\nengine = "llama-cpp"\nfile = "{BIG}"\nmodel = "m"\nmmproj = "p"\n',
+    ],
+)
+def test_other_profiles_do_not_stop_the_installer(tmp_path, profiles):
+    config = tmp_path / "config.toml"
+    config.write_text(f"{RC6_CONFIG}\n\n{profiles}")
+    assert installer_step("write_config", config, "1.7b").returncode == 0
+    assert cfg.load(config).profiles["en"]["file"] == BIG
+
+
+def test_a_comment_naming_the_1_7b_model_does_not_count_as_having_it(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(f"# tried Qwen3-ASR-1.7B\n{RC6_CONFIG}")
+    assert installer_step("write_config", config, "1.7b").returncode == 0
+    assert cfg.load(config).profiles["en"]["file"] == BIG
+
+
+def test_an_unreadable_config_is_reported_and_left_alone(tmp_path):
+    config = tmp_path / "config.toml"
+    text = "hotwords = [\u201cdigipolitical\u201d]\n"  # TextEdit's curly quotes
+    config.write_text(text)
+    run = installer_step("write_config", config, "1.7b")
+    assert run.returncode == 1
+    assert "can't be read" in run.stderr
+    assert config.read_text() == text
+    assert list(tmp_path.iterdir()) == [config]
+
+
+def test_each_copy_is_kept_and_never_overwritten(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(RC6_CONFIG)
+    installer_step("write_config", config, "1.7b")
+    later = RC6_CONFIG + '\n"coin word" = "coined word"'  # table removed, a fix added
+    config.write_text(later)
+    run = installer_step("write_config", config, "1.7b")
+    assert "config-before-1.7b-2.toml" in run.stdout
+    assert (tmp_path / "config-before-1.7b.toml").read_text() == RC6_CONFIG
+    assert (tmp_path / "config-before-1.7b-2.toml").read_text() == later
+
+
+@pytest.mark.parametrize("encoding", ["latin-1", "utf-16"])
+def test_a_config_saved_in_another_encoding_is_reported_and_left_alone(tmp_path, encoding):
+    config = tmp_path / "config.toml"
+    config.write_bytes('hotwords = ["Fran\u00e7ois"]\n'.encode(encoding))
+    before = config.read_bytes()
+    run = installer_step("write_config", config, "1.7b")
+    assert run.returncode == 1
+    assert "can't be read" in run.stderr
+    assert "Traceback" not in run.stderr
+    assert config.read_bytes() == before
+
+
+def test_a_profiles_table_the_model_cannot_be_added_to_says_what_to_do(tmp_path):
+    config = tmp_path / "config.toml"
+    text = f'profiles = {{ cpu = {{ engine = "onnx-asr", model = "m" }} }}\n{RC6_CONFIG}\n'
+    config.write_text(text)
+    run = installer_step("write_config", config, "1.7b")
+    assert run.returncode == 1
+    assert "by hand" in run.stderr
+    assert config.read_text() == text
+    assert list(tmp_path.iterdir()) == [config]
+
+
+def test_the_model_file_decides_which_model_a_profile_uses(tmp_path):
+    config = tmp_path / "config.toml"
+    profile = (
+        '[profiles.en]\nfile = "Qwen3-ASR-0.6B-Q8_0.gguf"\nmodel = "ggml-org/Qwen3-ASR-1.7B-GGUF"\n'
+    )
+    text = f"{RC6_CONFIG}\n\n{profile}"
+    config.write_text(text)
+    run = installer_step("write_config", config, "1.7b")
+    assert run.returncode == 1
+    assert "already has its own [profiles.en]" in run.stderr
+
+
+def test_a_missing_python_is_not_blamed_on_the_config(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(RC6_CONFIG)
+    script = (
+        'INSTALL_MAC_SOURCE_ONLY=1; source "$1"; CONFIG=$2; MODEL=1.7b; PYTHON=$3; write_config'
+    )
+    args = [
+        "/bin/bash",
+        "-c",
+        script,
+        "_",
+        str(INSTALLER),
+        str(config),
+        str(tmp_path / "no-python"),
+    ]
+    run = subprocess.run(args, capture_output=True, text=True)
+    assert run.returncode == 1
+    assert "could not run the Python" in run.stderr
+    assert "profiles.en" not in run.stderr
+    assert config.read_text() == RC6_CONFIG
+
+
+def test_the_installer_runs_when_bash_reads_it_from_stdin():
+    run = subprocess.run(
+        ["/bin/bash", "-s", "--", "--model", "x"],
+        input=INSTALLER.read_text(), capture_output=True, text=True,
+    )  # fmt: skip
+    assert run.returncode == 1
+    assert "--model must be" in run.stderr
