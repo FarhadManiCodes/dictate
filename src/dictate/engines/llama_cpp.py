@@ -3,6 +3,11 @@
 The server lives as long as the engine: each dictation starts one (about a second with the
 model cached) and nothing stays resident. Hotwords go in as the system prompt, which
 Qwen3-ASR uses as recognition context.
+
+Qwen3-ASR names a language for each segment before it writes the text, and on short or unclear
+audio (a foreign word in an English sentence) it can pick a wrong one and write that language.
+With `language` set, a segment named as another language is asked again with the language
+fixed; a segment it calls "None" (no speech) stays empty.
 """
 
 import base64
@@ -33,7 +38,16 @@ from dictate.engines.vad import SpeechSegmenter
 STARTUP_TIMEOUT = 60.0
 # Without VAD, audio is cut into windows this long; a window's prompt must fit the context.
 WINDOW_SECONDS = 60
-PREFIX = re.compile(r"^\s*language [^<]*<asr_text>")
+PREFIX = re.compile(r"^\s*language ([^<]*)<asr_text>")
+NO_SPEECH = "none"
+
+
+def _parse(content: str) -> tuple[str | None, str]:
+    """The language Qwen3-ASR named (lowercase; None if it named none) and the text after it."""
+    named = PREFIX.match(content)
+    if named is None:
+        return None, content.strip()
+    return named.group(1).strip().lower(), content[named.end() :].strip()
 
 
 def _free_port() -> int:
@@ -83,6 +97,7 @@ class LlamaCppEngine:
         mmproj_sha256: str | None = None,
         hotwords: str = "",
         vad: str = "on",
+        language: str = "auto",
     ):
         if vad not in ("on", "off"):
             raise ValueError(f"vad must be 'on' or 'off', not {vad!r}")
@@ -90,6 +105,7 @@ class LlamaCppEngine:
         if binary is None:
             raise RuntimeError("llama-server not found on PATH")
         self._hotwords = hotwords.strip()
+        self._language = self._normalize_language(language)
         self._segmenter = SpeechSegmenter() if vad == "on" else None
         self._port = _free_port()
         # Any local user can reach a localhost port; the key keeps the server ours.
@@ -120,6 +136,12 @@ class LlamaCppEngine:
             self.close()
             raise
 
+    @staticmethod
+    def _normalize_language(language: str) -> str | None:
+        """The language to hold the output to, or None for "auto" (the model's own choice)."""
+        language = language.strip()
+        return None if language.lower() in ("", "auto") else language.title()
+
     def _url(self, path: str) -> str:
         return f"http://127.0.0.1:{self._port}{path}"
 
@@ -144,12 +166,14 @@ class LlamaCppEngine:
             time.sleep(0.1)
         raise RuntimeError(f"llama-server not ready after {STARTUP_TIMEOUT:.0f}s")
 
-    def _transcribe(self, audio: np.ndarray) -> str:
+    def _ask(self, audio: np.ndarray, prefill: str | None = None) -> str:
         messages = [{"role": "system", "content": self._hotwords}] if self._hotwords else []
         messages.append({"role": "user", "content": [{
             "type": "input_audio",
             "input_audio": {"data": base64.b64encode(_wav_bytes(audio)).decode(), "format": "wav"},
         }]})  # fmt: skip
+        if prefill:  # the server continues a final assistant message, so this fixes the language
+            messages.append({"role": "assistant", "content": prefill})
         # The cap stops an autoregressive runaway; ~4 tokens/s of speech, with headroom.
         body = {"messages": messages, "temperature": 0,
                 "max_tokens": 64 + int(audio.size / SAMPLE_RATE * 8)}  # fmt: skip
@@ -161,15 +185,30 @@ class LlamaCppEngine:
         try:
             with urllib.request.urlopen(request, timeout=120) as r:
                 choice = json.load(r)["choices"][0]
+                content, finish = (
+                    choice["message"].get("content") or "",
+                    choice.get("finish_reason"),
+                )
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors="replace")
             raise RuntimeError(f"llama-server: {exc} {detail}") from None
         except OSError as exc:  # connection reset, timeout: the server, not the input
             raise RuntimeError(f"llama-server request failed: {exc}") from None
-        if choice.get("finish_reason") == "length":
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise RuntimeError(f"llama-server sent an unexpected answer: {exc!r}") from None
+        if finish == "length":
             raise RuntimeError("llama-server hit the output limit; transcript would be truncated")
-        # Qwen3-ASR prefixes its detected language: "language English<asr_text>...".
-        return PREFIX.sub("", choice["message"].get("content") or "").strip()
+        return content
+
+    def _transcribe(self, audio: np.ndarray) -> str:
+        label, text = _parse(self._ask(audio))
+        # Only text in the wrong language is asked again: where the model heard nothing
+        # (no text, or "None"), forcing a language would make it invent words.
+        if self._language and text and label not in (None, NO_SPEECH, self._language.lower()):
+            # The retry is an improvement; if it fails the first answer stands.
+            with contextlib.suppress(RuntimeError):
+                _, text = _parse(self._ask(audio, f"language {self._language}<asr_text>"))
+        return text
 
     def transcribe(self, wav_path: Path) -> str:
         audio = read_wav(wav_path)

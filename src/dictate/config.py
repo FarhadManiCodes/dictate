@@ -18,6 +18,8 @@ DEFAULT_PROFILES = {
         "revision": "928ab958557df9aa2ef1c93e0e83c7ad0933fae2",
         "sha256": "bca259818b50ca7c4c05e9bdb35a5dc04fa039653a6d6f3f0f331f96f6aa1971",
         "mmproj_sha256": "41a342b5e4c514e968cb756de6cd1b7be39eff43c44c57a2ef5fc6522e36603d",
+        # Output is English or nothing; "auto" lets the model switch language.
+        "language": "English",
     },
 }
 
