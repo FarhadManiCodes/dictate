@@ -9,7 +9,7 @@ Unzip the file into **Downloads**. Open **Terminal** (Command-Space, type `Termi
 this line and press Return:
 
 ```bash
-bash ~/Downloads/dictate-0.1.4/install-mac.sh --model 1.7b
+bash ~/Downloads/dictate-0.1.5/install-mac.sh --model 1.7b
 ```
 
 When Terminal prints `Done.`, two Shortcuts windows are open: click **Add Shortcut** in each.
@@ -60,7 +60,7 @@ Keep the unzipped folder. Your settings and dictations are always kept.
 Update (use the new version's folder name; it keeps your model):
 
 ```bash
-bash ~/Downloads/dictate-0.1.4/install-mac.sh --no-shortcuts
+bash ~/Downloads/dictate-0.1.5/install-mac.sh --no-shortcuts
 ```
 
 Switch model (then copy your keywords and fixes from `config-old.toml` into the new
@@ -68,13 +68,13 @@ Switch model (then copy your keywords and fixes from `config-old.toml` into the 
 
 ```bash
 mv ~/.config/dictate/config.toml ~/.config/dictate/config-old.toml
-bash ~/Downloads/dictate-0.1.4/install-mac.sh --no-shortcuts --model 0.6b
+bash ~/Downloads/dictate-0.1.5/install-mac.sh --no-shortcuts --model 0.6b
 ```
 
 Remove (the two shortcuts and the model download stay; the installer lists them):
 
 ```bash
-bash ~/Downloads/dictate-0.1.4/install-mac.sh --uninstall
+bash ~/Downloads/dictate-0.1.5/install-mac.sh --uninstall
 ```
 
 ## Problems
