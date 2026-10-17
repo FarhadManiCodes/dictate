@@ -5,3 +5,7 @@ __pycache__/
 .ruff_cache/
 *.wav
 samples/
+
+# Session files of editors and review tools
+:memory:.ses
+Session.vim
