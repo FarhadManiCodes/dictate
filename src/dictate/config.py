@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dictate.engines import ENGINE_OPTIONS, REQUIRED_OPTIONS
 
+# The profile the commands use unless told otherwise.
+DEFAULT_PROFILE = "en"
 # Chosen by benchmark on the user's voice (dictation_app_strategy.md): Qwen3-ASR 0.6B on the
 # GPU via llama.cpp, which also takes hotwords. Other engines can be set up as profiles.
 DEFAULT_PROFILES = {
@@ -61,11 +63,15 @@ class ConfigError(ValueError):
 def load(path: Path | None = None) -> Config:
     path = path or config_path()
     try:
-        data = tomllib.loads(path.read_text())
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return Config()
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: {exc}") from None
+    except (OSError, UnicodeDecodeError) as exc:  # a folder, unreadable, or not UTF-8
+        raise ConfigError(
+            f"{path}: can't be read ({getattr(exc, 'strerror', None) or exc})"
+        ) from None
     try:
         return _parse(data)
     except ConfigError as exc:

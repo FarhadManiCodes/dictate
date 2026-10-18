@@ -327,3 +327,88 @@ def test_a_profiles_language_reaches_the_engine_only_where_it_is_set(monkeypatch
     assert "language" not in seen["llama-cpp"]  # the engine's own default: auto
     cli.load_engine(cfg, "fa2")
     assert seen["llama-cpp"]["language"] == "Persian"
+
+
+def test_config_command_reports_the_path_and_load_status(tmp_path, monkeypatch, capsys):
+    from dictate import cli
+
+    path = tmp_path / "dictate" / "config.toml"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/llama-server")
+    assert cli.main(["config"]) == 0
+    out = capsys.readouterr().out
+    assert f"config file: {path}" in out and "built-in defaults" in out
+
+    path.parent.mkdir()
+    path.write_text('hotwords = ["a"]\n')
+    assert cli.main(["config"]) == 0
+    assert "loaded ok" in capsys.readouterr().out
+
+
+def test_config_command_fails_like_the_other_commands(tmp_path, monkeypatch, capsys):
+    from dictate import cli
+
+    path = tmp_path / "dictate" / "config.toml"
+    path.parent.mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    path.write_text("hotwords = [\u201ca\u201d]\n")  # curly quotes
+    assert cli.main(["config"]) == 2
+    assert "dictate:" in capsys.readouterr().err
+
+    path.write_text('hotwords = ["a"]\n')
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    assert cli.main(["config"]) == 2
+    assert "needs llama-server" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("make", ["folder", "not-utf8"])
+def test_an_unreadable_config_is_a_config_error_not_a_traceback(tmp_path, monkeypatch, make):
+    from dictate import cli
+
+    path = tmp_path / "dictate" / "config.toml"
+    path.parent.mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    if make == "folder":
+        path.mkdir()
+    else:
+        path.write_bytes('hotwords = ["Fran\u00e7ois"]\n'.encode("latin-1"))
+    with pytest.raises(config.ConfigError, match="can't be read"):
+        config.load(path)
+    assert cli.main(["history"]) == 2
+
+
+def test_version_flag_matches_pyproject(capsys, monkeypatch):
+    import re
+
+    from dictate import cli
+
+    pyproject = (Path(__file__).parent.parent / "pyproject.toml").read_text()
+    expected = re.search(r'^version = "(.+)"', pyproject, re.M).group(1)
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--version"])
+    assert stop.value.code == 0
+    assert capsys.readouterr().out.strip() == f"dictate {expected}"
+
+
+def test_a_config_is_read_as_utf8_whatever_the_locale(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    path.write_text('hotwords = ["Fran\u00e7ois"]\n', encoding="utf-8")
+    seen = []
+    real_read = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        seen.append(kwargs.get("encoding") or (args[0] if args else None))
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert config.load(path).hotwords == ["Fran\u00e7ois"]
+    assert seen == ["utf-8"]  # an explicit encoding, not whatever the locale says
+
+
+def test_the_default_profile_is_one_constant():
+    from dictate import cli
+
+    assert config.DEFAULT_PROFILE in config.DEFAULT_PROFILES
+    parser = cli.build_parser()
+    args = parser.parse_args(["transcribe", "x.wav"])
+    assert args.profile == config.DEFAULT_PROFILE
