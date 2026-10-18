@@ -1,5 +1,6 @@
 import argparse
 import importlib
+import importlib.metadata
 import json
 import os
 import shutil
@@ -105,6 +106,17 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     pid = session.status(paths())
     print(f"recording (pid {pid})" if pid else "idle")
+    return 0
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    # The same checks the other commands make, for the default profile they use.
+    path = config.config_path()
+    print(f"config file: {path}")
+    if not path.exists():
+        print("not found: the built-in defaults are used")
+    load_config(config.DEFAULT_PROFILE)
+    print(f"profile {config.DEFAULT_PROFILE!r} (the one the commands use): loaded ok")
     return 0
 
 
@@ -226,16 +238,25 @@ def non_negative(value: str) -> int:
     return number
 
 
+def version() -> str:
+    try:
+        return importlib.metadata.version("dictate")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dictate")
     sub = parser.add_subparsers(
-        dest="command", required=True, metavar="{toggle,cancel,status,history,transcribe,bench}"
+        dest="command",
+        required=True,
+        metavar="{toggle,cancel,status,history,transcribe,bench,config}",
     )
 
     def add(name: str, func, help: str | None = None, profile: bool = False):
         p = sub.add_parser(name, help=help) if help else sub.add_parser(name)
         if profile:
-            p.add_argument("--profile", default="en")
+            p.add_argument("--profile", default=config.DEFAULT_PROFILE)
         p.set_defaults(func=func)
         return p
 
@@ -245,6 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("toggle", cmd_toggle, "start recording, or stop and copy the transcript", True)
     add("cancel", cmd_cancel, "discard the current recording")
     add("status", cmd_status, "show whether a recording is in progress")
+    add("config", cmd_config, "show which config file is used and whether it loads")
     p = add("history", cmd_history, "print recent transcripts")
     p.add_argument("-n", "--count", type=non_negative, default=5)
     p = add("bench", cmd_bench, "compare profiles on a folder of WAV + TXT reference files")
@@ -252,6 +274,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile", action="append", help=f"repeatable; default {SHORTLIST}")
     p.add_argument("--draft-refs", metavar="PROFILE", help="write missing .txt drafts and exit")
     add("_session", cmd_session, profile=True)
+    parser.add_argument("--version", action="version", version=f"dictate {version()}")
 
     return parser
 
